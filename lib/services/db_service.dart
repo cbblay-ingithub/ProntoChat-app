@@ -1676,16 +1676,20 @@ class DBService {
         .collection('conversations')
         .doc(convId);
 
-    final doc = await convRef.get();
-    if (!doc.exists) {
-      await convRef.set({
-        'type': 'allStaff',
-        'name': 'All Staff',
-        'createdAt': FieldValue.serverTimestamp(),
-        'timestamp': FieldValue.serverTimestamp(),
-        'lastMessage': '',
-      });
-      debugPrint('✅ Default allStaff channel initialized for firm: $firmId');
+    try {
+      final doc = await convRef.get();
+      if (!doc.exists) {
+        await convRef.set({
+          'type': 'allStaff',
+          'name': 'All Staff',
+          'createdAt': FieldValue.serverTimestamp(),
+          'timestamp': FieldValue.serverTimestamp(),
+          'lastMessage': '',
+        });
+        debugPrint('✅ Default allStaff channel initialized for firm: $firmId');
+      }
+    } catch (e) {
+      debugPrint('Notice: ensureAllStaffChannel deferred: $e');
     }
     return convId;
   }
@@ -2729,6 +2733,50 @@ class DBService {
     });
   }
 
+  /// Fixed 6-emoji set supported for lightweight chat reactions.
+  static const List<String> allowedChatReactions = <String>[
+    '👍',
+    '❤️',
+    '😂',
+    '😮',
+    '🎉',
+    '🙏',
+  ];
+
+  /// Toggle a reaction on a chat message for [uid] in 1 write with 0 extra reads.
+  /// Leaves parent conversation docs untouched to avoid extra fan-out writes.
+  Future<void> toggleMessageReaction({
+    String? firmId,
+    required String conversationId,
+    required String messageId,
+    required String uid,
+    required String emoji,
+    String? currentReaction,
+  }) async {
+    if (uid.isEmpty || !allowedChatReactions.contains(emoji)) return;
+
+    final msgRef = (firmId != null && firmId.isNotEmpty)
+        ? _db
+            .collection(_firmsCollection)
+            .doc(firmId)
+            .collection('conversations')
+            .doc(conversationId)
+            .collection('messages')
+            .doc(messageId)
+        : _db
+            .collection(_conversationCollection)
+            .doc(conversationId)
+            .collection(_messagesSubcollection)
+            .doc(messageId);
+
+    final fieldKey = 'reactions.$uid';
+    if (currentReaction == emoji) {
+      await msgRef.update({fieldKey: FieldValue.delete()});
+    } else {
+      await msgRef.update({fieldKey: emoji});
+    }
+  }
+
   /// Stream messages in paged chunks of about 30 messages, ordered newest first.
   Stream<QuerySnapshot<Map<String, dynamic>>> streamMessagesQuery({
     String? firmId,
@@ -2817,11 +2865,16 @@ class DBService {
               name = email.split('@').first.trim();
             }
             final dept = (data['departmentId'] as String? ?? '').trim();
+            final avatarUrl = (data['avatarUrl'] as String? ??
+                    data['image'] as String? ??
+                    '')
+                .trim();
             memberDirectory[doc.id] = {
               'uid': doc.id,
               'name': name,
               'email': email,
               'departmentId': dept,
+              'avatarUrl': avatarUrl,
             };
           }
         }
@@ -2874,6 +2927,7 @@ class DBService {
                 'uid': uid,
                 'name': info['name']!.isNotEmpty ? info['name']! : 'Colleague',
                 'email': info['email'] ?? '',
+                'avatarUrl': info['avatarUrl'] ?? '',
               });
             }
           }
@@ -2933,19 +2987,32 @@ class DBService {
             final fromDir = memberDirectory[pUid];
             String name = fromDir?['name'] ?? '';
             String email = fromDir?['email'] ?? '';
+            String avatarUrl = fromDir?['avatarUrl'] ?? '';
             if (name.isEmpty || name == 'Colleague') {
               try {
                 final userDoc = await _db.collection(_userCollection).doc(pUid).get();
                 if (userDoc.exists) {
-                  name = (userDoc.data()?['name'] as String? ?? '').trim();
-                  email = (userDoc.data()?['email'] as String? ?? '').trim();
+                  final uData = userDoc.data() ?? {};
+                  name = (uData['name'] as String? ?? '').trim();
+                  email = (uData['email'] as String? ?? '').trim();
+                  if (avatarUrl.isEmpty) {
+                    avatarUrl = (uData['avatarUrl'] as String? ??
+                            uData['image'] as String? ??
+                            '')
+                        .trim();
+                  }
                   if (name.isEmpty && email.isNotEmpty) name = email.split('@').first.trim();
                 }
               } catch (_) {}
             }
             if (name.isEmpty) name = 'Colleague';
             seenUids.add(pUid);
-            participants.add({'uid': pUid, 'name': name, 'email': email});
+            participants.add({
+              'uid': pUid,
+              'name': name,
+              'email': email,
+              'avatarUrl': avatarUrl,
+            });
           }
         } else {
           // General team chat or all-staff channel: all active members of the firm
@@ -2957,6 +3024,7 @@ class DBService {
               'uid': uid,
               'name': info['name']!.isNotEmpty ? info['name']! : 'Colleague',
               'email': info['email'] ?? '',
+              'avatarUrl': info['avatarUrl'] ?? '',
             });
           }
 
@@ -3484,5 +3552,120 @@ class DBService {
     await msgRef.update({
       'poll.closedAt': FieldValue.serverTimestamp(),
     });
+  }
+
+  /// Fetch open group polls across channels accessible to [uid] that have not
+  /// yet been voted on by [uid], bounded for Spark-tier efficiency.
+  Future<List<AwaitingPollItem>> fetchAwaitingPolls({
+    required String firmId,
+    required String uid,
+    String? departmentId,
+    int limit = 5,
+  }) async {
+    if (firmId.isEmpty || uid.isEmpty) return const [];
+
+    final channels = <({
+      String id,
+      String title,
+      String kind,
+      String? departmentId,
+    })>[
+      (id: 'general', title: 'Team Chat', kind: 'general', departmentId: null),
+      (id: 'all_staff', title: '#all-staff', kind: 'allStaff', departmentId: null),
+    ];
+
+    if (departmentId != null && departmentId.isNotEmpty) {
+      try {
+        final deptDoc = await _db
+            .collection(_firmsCollection)
+            .doc(firmId)
+            .collection('departments')
+            .doc(departmentId)
+            .get();
+        final data = deptDoc.data();
+        final convId = data?['conversationId'] as String?;
+        final deptName = data?['name'] as String? ?? 'Department';
+        if (convId != null && convId.isNotEmpty) {
+          channels.add((
+            id: convId,
+            title: deptName,
+            kind: 'department',
+            departmentId: departmentId,
+          ));
+        }
+      } catch (_) {}
+    }
+
+    try {
+      final projSnap = await _db
+          .collection(_firmsCollection)
+          .doc(firmId)
+          .collection('conversations')
+          .where('type', isEqualTo: 'project')
+          .where('participantIds', arrayContains: uid)
+          .limit(3)
+          .get();
+      for (final doc in projSnap.docs) {
+        final data = doc.data();
+        if (data['status'] == 'archived') continue;
+        channels.add((
+          id: doc.id,
+          title: data['name'] as String? ?? 'Project',
+          kind: 'project',
+          departmentId: null,
+        ));
+      }
+    } catch (_) {}
+
+    final convCol =
+        _db.collection(_firmsCollection).doc(firmId).collection('conversations');
+
+    final candidates = <AwaitingPollItem>[];
+    await Future.wait(channels.map((ch) async {
+      try {
+        final msgSnap = await convCol
+            .doc(ch.id)
+            .collection('messages')
+            .where('type', isEqualTo: 'poll')
+            .limit(5)
+            .get();
+        for (final doc in msgSnap.docs) {
+          final msg = ChatMessage.fromMap(doc.data(), doc.id);
+          if (msg.deleted || msg.poll == null || msg.poll!.isClosed) continue;
+          candidates.add(AwaitingPollItem(
+            firmId: firmId,
+            conversationId: ch.id,
+            channelTitle: ch.title,
+            channelKind: ch.kind,
+            departmentId: ch.departmentId,
+            messageId: msg.messageId,
+            senderName: msg.senderName,
+            timestamp: msg.timestamp,
+            poll: msg.poll!,
+          ));
+        }
+      } catch (_) {}
+    }));
+
+    if (candidates.isEmpty) return const [];
+
+    final awaiting = <AwaitingPollItem>[];
+    await Future.wait(candidates.map((item) async {
+      try {
+        final voteDoc = await convCol
+            .doc(item.conversationId)
+            .collection('messages')
+            .doc(item.messageId)
+            .collection('votes')
+            .doc(uid)
+            .get();
+        if (!voteDoc.exists) {
+          awaiting.add(item);
+        }
+      } catch (_) {}
+    }));
+
+    awaiting.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    return awaiting.take(limit).toList();
   }
 }

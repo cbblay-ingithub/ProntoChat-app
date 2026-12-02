@@ -158,3 +158,28 @@ class PollVote {
     };
   }
 }
+
+/// Summary of an open group poll that the current user has not yet voted on.
+class AwaitingPollItem {
+  final String firmId;
+  final String conversationId;
+  final String channelTitle;
+  final String channelKind; // 'general' | 'allStaff' | 'department' | 'project'
+  final String? departmentId;
+  final String messageId;
+  final String senderName;
+  final DateTime timestamp;
+  final PollModel poll;
+
+  const AwaitingPollItem({
+    required this.firmId,
+    required this.conversationId,
+    required this.channelTitle,
+    required this.channelKind,
+    this.departmentId,
+    required this.messageId,
+    required this.senderName,
+    required this.timestamp,
+    required this.poll,
+  });
+}

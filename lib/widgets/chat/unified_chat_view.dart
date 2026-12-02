@@ -63,6 +63,12 @@ class UnifiedChatView extends StatefulWidget {
     this.extraActions = const [],
   });
 
+  static String? resolveMessageStoreFirmId(
+    UnifiedChatKind kind,
+    String? firmId,
+  ) =>
+      kind == UnifiedChatKind.direct ? null : firmId;
+
   @override
   State<UnifiedChatView> createState() => _UnifiedChatViewState();
 }
@@ -93,22 +99,26 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
 
   StreamSubscription? _readStreamSub;
 
+  String? get _chatStoreFirmId =>
+      UnifiedChatView.resolveMessageStoreFirmId(widget.kind, widget.firmId);
+
   void _initStreams() {
+    final storeFirmId = _chatStoreFirmId;
     _messagesStream = DBService.instance.streamMessagesQuery(
-      firmId: widget.firmId,
+      firmId: storeFirmId,
       conversationId: widget.conversationId,
       limit: 50,
     );
     _pinsStream = DBService.instance.streamPinnedMessages(
-      firmId: widget.firmId,
+      firmId: storeFirmId,
       conversationId: widget.conversationId,
     );
     _readPointersStream = DBService.instance.streamReadPointers(
-      firmId: widget.firmId,
+      firmId: storeFirmId,
       conversationId: widget.conversationId,
     );
     _typingStream = DBService.instance.streamTyping(
-      firmId: widget.firmId,
+      firmId: storeFirmId,
       conversationId: widget.conversationId,
     );
   }
@@ -189,7 +199,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
     _isLoadingParticipants = true;
     try {
       final list = await DBService.instance.getConversationParticipants(
-        firmId: widget.firmId,
+        firmId: _chatStoreFirmId,
         conversationId: widget.conversationId,
         conversationType: widget.kind.name,
         departmentId: widget.departmentId,
@@ -205,7 +215,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
   void _markReadOnOpen() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       DBService.instance.markReadPointer(
-        firmId: widget.firmId,
+        firmId: _chatStoreFirmId,
         conversationId: widget.conversationId,
         uid: widget.currentUid,
         lastMessageId: 'opened_${DateTime.now().millisecondsSinceEpoch}',
@@ -227,7 +237,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
 
     try {
       final docs = await DBService.instance.loadOlderMessagesQuery(
-        firmId: widget.firmId,
+        firmId: _chatStoreFirmId,
         conversationId: widget.conversationId,
         lastVisibleDoc: _lastVisibleDoc!,
         limit: 30,
@@ -294,7 +304,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => ChatSearchSheet(
-        firmId: widget.firmId,
+        firmId: _chatStoreFirmId,
         conversationId: widget.conversationId,
         cachedMessages: _currentLoadedMessages,
         participants: _participants,
@@ -321,7 +331,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
   Future<void> _handleCreatePoll(PollModel poll) async {
     try {
       await DBService.instance.createPollMessage(
-        firmId: widget.firmId,
+        firmId: _chatStoreFirmId,
         conversationId: widget.conversationId,
         senderId: widget.currentUid,
         senderName: widget.currentUserName,
@@ -350,7 +360,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
   void _handlePinMessage(ChatMessage m, Duration duration) {
     final now = DateTime.now();
     DBService.instance.pinMessage(
-      firmId: widget.firmId,
+      firmId: _chatStoreFirmId,
       conversationId: widget.conversationId,
       pin: PinnedMessage(
         messageId: m.messageId,
@@ -367,7 +377,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
 
   void _handleUnpinMessage(String msgId) {
     DBService.instance.unpinMessage(
-      firmId: widget.firmId,
+      firmId: _chatStoreFirmId,
       conversationId: widget.conversationId,
       messageId: msgId,
     );
@@ -389,7 +399,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
   }) async {
     if (editMessageId != null) {
       await DBService.instance.editMessage(
-        firmId: widget.firmId,
+        firmId: _chatStoreFirmId,
         conversationId: widget.conversationId,
         messageId: editMessageId,
         newText: text,
@@ -459,7 +469,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
     );
 
     await DBService.instance.sendImageMessage(
-      firmId: widget.firmId,
+      firmId: _chatStoreFirmId,
       conversationId: widget.conversationId,
       senderId: widget.currentUid,
       senderName: widget.currentUserName,
@@ -518,6 +528,50 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                             return Center(
                               child: CircularProgressIndicator(
                                 color: widget.primaryColor,
+                              ),
+                            );
+                          }
+
+                          if (msgSnap.hasError &&
+                              !msgSnap.hasData &&
+                              _olderMessages.isEmpty) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.cloud_off_rounded,
+                                      color: tokens.textMuted,
+                                      size: 32,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      'Could not load messages',
+                                      style: TextStyle(
+                                        color: tokens.textPrimary,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Check your connection and tap Retry.',
+                                      style: TextStyle(
+                                        color: tokens.textSecondary,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    OutlinedButton(
+                                      onPressed: () {
+                                        setState(() => _initStreams());
+                                      },
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
                               ),
                             );
                           }
@@ -649,19 +703,6 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                                     () => GlobalKey(),
                                   );
 
-                                  bool isConsecutive = false;
-                                  if (index < uniqueMessages.length - 1) {
-                                    final olderMsg = uniqueMessages[index + 1];
-                                    isConsecutive =
-                                        olderMsg.senderId == msg.senderId &&
-                                            msg.timestamp
-                                                    .difference(
-                                                      olderMsg.timestamp,
-                                                    )
-                                                    .inMinutes <
-                                                3;
-                                  }
-
                                   bool showDateDivider = false;
                                   if (index == uniqueMessages.length - 1) {
                                     showDateDivider = true;
@@ -674,6 +715,20 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                                         d1.day != d2.day) {
                                       showDateDivider = true;
                                     }
+                                  }
+
+                                  bool isConsecutive = false;
+                                  if (!showDateDivider &&
+                                      index < uniqueMessages.length - 1) {
+                                    final olderMsg = uniqueMessages[index + 1];
+                                    isConsecutive =
+                                        olderMsg.senderId == msg.senderId &&
+                                            msg.timestamp
+                                                    .difference(
+                                                      olderMsg.timestamp,
+                                                    )
+                                                    .inMinutes <
+                                                3;
                                   }
 
                                   final isFirstUnread =
@@ -702,6 +757,19 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                                             .contains(msg.messageId),
                                         onReply: (m) =>
                                             setState(() => _replyingTo = m),
+                                        onToggleReaction: (m, emoji) {
+                                          DBService.instance
+                                              .toggleMessageReaction(
+                                            firmId: _chatStoreFirmId,
+                                            conversationId:
+                                                widget.conversationId,
+                                            messageId: m.messageId,
+                                            uid: widget.currentUid,
+                                            emoji: emoji,
+                                            currentReaction: m
+                                                .reactions[widget.currentUid],
+                                          );
+                                        },
                                         onPin: (m, duration) =>
                                             _handlePinMessage(m, duration),
                                         onUnpin: (m) =>
@@ -710,7 +778,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                                             setState(() => _editingMessage = m),
                                         onDelete: (m) {
                                           DBService.instance.deleteMessage(
-                                            firmId: widget.firmId,
+                                            firmId: _chatStoreFirmId,
                                             conversationId:
                                                 widget.conversationId,
                                             messageId: m.messageId,
@@ -718,7 +786,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                                         },
                                         onJumpToQuoted: _jumpToMessage,
                                         currentUid: widget.currentUid,
-                                        firmId: widget.firmId,
+                                        firmId: _chatStoreFirmId,
                                         conversationId: widget.conversationId,
                                         currentUserRole: widget.currentUserRole,
                                         participants: _participants,
@@ -778,7 +846,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                     _loadParticipants();
                   }
                   DBService.instance.setTypingStatus(
-                    firmId: widget.firmId,
+                    firmId: _chatStoreFirmId,
                     conversationId: widget.conversationId,
                     uid: widget.currentUid,
                     userName: widget.currentUserName,
@@ -1100,7 +1168,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                 ),
                 StreamBuilder<List<TypingIndicatorStatus>>(
                   stream: DBService.instance.streamTyping(
-                    firmId: widget.firmId,
+                    firmId: _chatStoreFirmId,
                     conversationId: widget.conversationId,
                   ),
                   builder: (context, typeSnap) {

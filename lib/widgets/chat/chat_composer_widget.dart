@@ -65,6 +65,7 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
   final FocusNode _focusNode = FocusNode();
 
   bool _isSending = false;
+  bool _hasText = false;
   bool _showMentionPicker = false;
   String _mentionQuery = '';
   int _mentionStartIndex = -1;
@@ -90,7 +91,10 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
       _controller.selection = TextSelection.fromPosition(
         TextPosition(offset: _controller.text.length),
       );
+      _hasText = _controller.text.trim().isNotEmpty;
       _focusNode.requestFocus();
+    } else if (widget.editingMessage == null && oldWidget.editingMessage != null) {
+      _hasText = _controller.text.trim().isNotEmpty;
     }
     if (widget.replyingTo != null &&
         widget.replyingTo != oldWidget.replyingTo) {
@@ -115,6 +119,10 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
 
     final text = _controller.text;
     final selection = _controller.selection;
+    final hasText = text.trim().isNotEmpty;
+    if (hasText != _hasText) {
+      setState(() => _hasText = hasText);
+    }
 
     final now = DateTime.now();
     if (_lastTypingEmit == null ||
@@ -508,16 +516,18 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
                           : IconButton(
                               icon: Icon(
                                 widget.editingMessage != null
-                                    ? Icons.check_circle
-                                    : Icons.send,
-                                color: widget.editingMessage != null
-                                    ? tokens.online
-                                    : widget.primaryColor,
+                                    ? Icons.check_circle_rounded
+                                    : Icons.send_rounded,
+                                color: _hasText
+                                    ? (widget.editingMessage != null
+                                        ? tokens.online
+                                        : widget.primaryColor)
+                                    : tokens.textMuted.withValues(alpha: 0.42),
                               ),
-                              onPressed: _handleSend,
+                              onPressed: _hasText ? _handleSend : null,
                               tooltip: widget.editingMessage != null
                                   ? 'Save Edit'
-                                  : 'Send',
+                                  : (_hasText ? 'Send' : 'Type a message'),
                             ),
                     ],
                   ),

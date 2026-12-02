@@ -67,6 +67,7 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
   int _viewCount = 0;
   bool _isLoadingViewCount = false;
   bool _isAcknowledging = false;
+  bool _acknowledgedLocally = false;
   bool _isRetracting = false;
 
   bool get isAuthor => widget.currentUid == _notice.authorId;
@@ -79,7 +80,12 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
     super.initState();
     _notice = widget.notice;
 
-    // 1. Record view once on first open
+    // 1. Mark notice read in single per-user noticeState doc & record view
+    NoticesService.instance.markNoticeRead(
+      widget.firmId,
+      widget.currentUid,
+      _notice.id,
+    );
     NoticesService.instance.recordView(
       firmId: widget.firmId,
       noticeId: _notice.id,
@@ -248,20 +254,21 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
   Future<void> _handleAcknowledge() async {
     if (_isAcknowledging) return;
     setState(() => _isAcknowledging = true);
+    final tokens = context.pcTokens;
 
     try {
-      await NoticesService.instance.acknowledgePolicy(
+      await NoticesService.instance.acknowledgeNotice(
         firmId: widget.firmId,
-        noticeId: _notice.id,
+        notice: _notice,
         uid: widget.currentUid,
-        version: _notice.version,
         userName: widget.currentUserName,
       );
       if (mounted) {
+        setState(() => _acknowledgedLocally = true);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: Color(0xFF059669),
-            content: Text('You have acknowledged this policy notice.'),
+          SnackBar(
+            backgroundColor: tokens.online,
+            content: const Text('Marked as read & acknowledged.'),
           ),
         );
       }
@@ -269,7 +276,7 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: const Color(0xFFDC2626),
+            backgroundColor: tokens.urgentText,
             content: Text('Failed to acknowledge: $e'),
           ),
         );
@@ -490,9 +497,11 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    _notice.authorLabel.isNotEmpty
-                        ? '${_notice.authorLabel} • ${_formatDate(_notice.createdAt)}'
-                        : _formatDate(_notice.createdAt),
+                    _notice.authorDepartment.isNotEmpty
+                        ? '${_notice.authorDepartment} • ${_formatDate(_notice.createdAt)}'
+                        : (_notice.authorLabel.isNotEmpty
+                            ? '${_notice.authorLabel} • ${_formatDate(_notice.createdAt)}'
+                            : _formatDate(_notice.createdAt)),
                     style: TextStyle(color: tokens.textSecondary, fontSize: 12),
                   ),
                 ],
@@ -650,18 +659,17 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
           const SizedBox(height: 14),
         ],
 
-        // ── Policy Acknowledgement Section (Policy notices only) ─────────
-        if (_notice.isPolicy) ...[
-          StreamBuilder<NoticeAck?>(
-            stream: NoticesService.instance.streamUserAck(
+        // ── Acknowledgement Section ("I've read this") ─────────────────
+        if (_notice.requiresAck) ...[
+          StreamBuilder<NoticeUserState>(
+            stream: NoticesService.instance.streamNoticeUserState(
               widget.firmId,
-              _notice.id,
               widget.currentUid,
             ),
-            builder: (context, ackSnapshot) {
-              final ack = ackSnapshot.data;
-              final isAcknowledged =
-                  ack != null && ack.version == _notice.version;
+            builder: (context, stateSnapshot) {
+              final userState = stateSnapshot.data;
+              final isAcknowledged = _acknowledgedLocally ||
+                  (userState != null && userState.isAcknowledged(_notice));
 
               if (isAcknowledged) {
                 return Container(
@@ -679,9 +687,9 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                   ),
                   child: Row(
                     children: [
-                      const Icon(
-                        Icons.check_circle,
-                        color: Color(0xFF059669),
+                      Icon(
+                        Icons.check_circle_rounded,
+                        color: tokens.online,
                         size: 22,
                       ),
                       const SizedBox(width: 12),
@@ -698,7 +706,7 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                               ),
                             ),
                             Text(
-                              'You read and accepted version ${_notice.version} on ${_formatDate(ack.at)}',
+                              'You confirmed reading version ${_notice.version}.',
                               style: TextStyle(
                                 color: tokens.textSecondary,
                                 fontSize: 11.5,
@@ -716,11 +724,9 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                 margin: const EdgeInsets.only(bottom: 16),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: tokens.projectSoft,
+                  color: tokens.primarySoft,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: tokens.projectAccent.withValues(alpha: 0.30),
-                  ),
+                  border: Border.all(color: tokens.primaryBorder),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -728,16 +734,16 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                     Row(
                       children: [
                         Icon(
-                          Icons.gavel,
-                          color: tokens.projectAccent,
+                          Icons.fact_check_outlined,
+                          color: tokens.primary,
                           size: 20,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            ack != null
-                                ? 'Policy Updated (Version ${_notice.version})'
-                                : 'Formal Policy Acknowledgement Required',
+                            _notice.isPolicy
+                                ? 'Policy Acknowledgement Required'
+                                : 'Acknowledgement Required',
                             style: TextStyle(
                               color: tokens.textPrimary,
                               fontWeight: FontWeight.w700,
@@ -749,9 +755,7 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      ack != null
-                          ? 'This policy has been revised since you last acknowledged it. Please confirm you have read the updated terms.'
-                          : 'Please read this policy thoroughly and confirm below that you have understood and accepted it.',
+                      'Please read this notice and confirm once you have reviewed it.',
                       style: TextStyle(
                         color: tokens.textSecondary,
                         fontSize: 12.5,
@@ -762,28 +766,29 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                       width: double.infinity,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: tokens.projectAccent,
-                          foregroundColor: Colors.white,
+                          backgroundColor: tokens.primary,
+                          foregroundColor: tokens.onPrimary,
+                          elevation: 0,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
                         icon: _isAcknowledging
-                            ? const SizedBox(
+                            ? SizedBox(
                                 width: 16,
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Colors.white,
+                                  color: tokens.onPrimary,
                                 ),
                               )
-                            : const Icon(Icons.check, size: 18),
+                            : const Icon(Icons.check_rounded, size: 18),
                         label: const Text(
-                          'I have read and acknowledge this policy',
+                          "I've read this",
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            fontSize: 13,
+                            fontSize: 13.5,
                           ),
                         ),
                         onPressed: _isAcknowledging ? null : _handleAcknowledge,
@@ -802,6 +807,7 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
           noticeId: _notice.id,
           currentUid: widget.currentUid,
           primaryColor: accent,
+          initialReactions: _notice.reactions,
         ),
 
         const SizedBox(height: 20),
@@ -868,20 +874,52 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: tokens.border),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.visibility_outlined, color: accent, size: 20),
-                const SizedBox(width: 10),
-                Text(
-                  _isLoadingViewCount
-                      ? 'Calculating views...'
-                      : '$_viewCount people have seen this notice',
-                  style: TextStyle(
-                    color: tokens.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    Icon(Icons.visibility_outlined, color: accent, size: 20),
+                    const SizedBox(width: 10),
+                    Text(
+                      _isLoadingViewCount
+                          ? 'Calculating views...'
+                          : (_notice.audienceCount != null &&
+                                  _notice.audienceCount! > 0
+                              ? '$_viewCount of ${_notice.audienceCount} in audience viewed'
+                              : '$_viewCount people have seen this notice'),
+                      style: TextStyle(
+                        color: tokens.textSecondary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
+                if (_notice.requiresAck) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.fact_check_outlined,
+                        color: accent,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        _notice.audienceCount != null &&
+                                _notice.audienceCount! > 0
+                            ? '${_notice.ackCount} of ${_notice.audienceCount} acknowledged'
+                            : '${_notice.ackCount} acknowledged',
+                        style: TextStyle(
+                          color: tokens.textSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

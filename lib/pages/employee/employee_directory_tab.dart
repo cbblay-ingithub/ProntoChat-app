@@ -1,6 +1,6 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../../models/active_chat_selection.dart';
+import '../../models/department.dart';
 import '../../models/firm.dart';
 import '../../services/db_service.dart';
 import '../../theme/pc_tokens.dart';
@@ -16,6 +16,8 @@ class EmployeeDirectoryTab extends StatefulWidget {
   final bool isWideLayout;
   final bool isCompactInspector;
   final ValueChanged<ActiveChatSelection>? onOpenDirectChat;
+  final Stream<List<Department>>? departmentsStream;
+  final Stream<List<Map<String, dynamic>>>? membersStream;
 
   const EmployeeDirectoryTab({
     super.key,
@@ -26,6 +28,8 @@ class EmployeeDirectoryTab extends StatefulWidget {
     this.isWideLayout = false,
     this.isCompactInspector = false,
     this.onOpenDirectChat,
+    this.departmentsStream,
+    this.membersStream,
   });
 
   @override
@@ -33,8 +37,11 @@ class EmployeeDirectoryTab extends StatefulWidget {
 }
 
 class _EmployeeDirectoryTabState extends State<EmployeeDirectoryTab> {
+  static const String _unassignedFilter = '__unassigned__';
+
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  String? _selectedDepartmentId;
   String? _loadingUid;
 
   @override
@@ -51,6 +58,254 @@ class _EmployeeDirectoryTabState extends State<EmployeeDirectoryTab> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  String _formatRoleLabel(String role) {
+    switch (role.toLowerCase()) {
+      case 'lead':
+        return 'Team Lead';
+      case 'admin':
+      case 'super_admin':
+        return 'Firm Admin';
+      default:
+        return 'Employee';
+    }
+  }
+
+  DateTime? _parseLastSeen(Map<String, dynamic> colleague) {
+    final dynamic raw = colleague['lastSeenAt'] ?? colleague['lastSeen'];
+    if (raw == null) return null;
+    if (raw is DateTime) return raw;
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+    if (raw is String) return DateTime.tryParse(raw);
+    try {
+      // Handle Firestore Timestamp without importing cloud_firestore.
+      return (raw as dynamic).toDate() as DateTime?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _buildDepartmentChip({
+    required PcTokens tokens,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: selected ? tokens.primary : tokens.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: selected ? tokens.primary : tokens.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: selected ? tokens.onPrimary : tokens.textSecondary,
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showColleagueProfileSheet({
+    required BuildContext context,
+    required Map<String, dynamic> colleague,
+    required String? departmentName,
+    required PcTokens tokens,
+  }) {
+    final String name = colleague['name'] as String? ?? 'Colleague';
+    final String role = colleague['role'] as String? ?? 'employee';
+    final String roleLabel = _formatRoleLabel(role);
+    final String email = (colleague['email'] as String? ?? '').trim();
+    final String avatarUrl =
+        colleague['avatarUrl'] as String? ?? colleague['image'] as String? ?? '';
+    final String deptDisplay =
+        (departmentName != null && departmentName.isNotEmpty)
+            ? departmentName
+            : 'None (Unassigned)';
+    final DateTime? lastSeen = _parseLastSeen(colleague);
+    final bool isOnline = lastSeen != null &&
+        DateTime.now().difference(lastSeen).abs().inMinutes <= 5;
+
+    MediaRef? colAvatar;
+    if (colleague['avatar'] is Map) {
+      colAvatar = MediaRef.fromMap(
+        Map<String, dynamic>.from(colleague['avatar'] as Map),
+      );
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: tokens.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: tokens.borderStrong,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        PcAvatar(
+                          avatar: colAvatar,
+                          legacyUrl: avatarUrl,
+                          name: name,
+                          radius: 28,
+                          backgroundColor: tokens.primarySoft,
+                          foregroundColor: tokens.textPrimary,
+                        ),
+                        if (lastSeen != null)
+                          Positioned(
+                            right: -1,
+                            bottom: -1,
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                color: tokens.surface,
+                                shape: BoxShape.circle,
+                              ),
+                              child: CircleAvatar(
+                                radius: 5.5,
+                                backgroundColor:
+                                    isOnline ? tokens.online : tokens.textMuted,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            style: TextStyle(
+                              color: tokens.textPrimary,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: tokens.border),
+                            ),
+                            child: Text(
+                              roleLabel,
+                              style: TextStyle(
+                                color: tokens.textSecondary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Divider(height: 1, color: tokens.border),
+                const SizedBox(height: 14),
+                _buildSheetDetailRow(tokens, 'Role', roleLabel),
+                const SizedBox(height: 10),
+                _buildSheetDetailRow(tokens, 'Department', deptDisplay),
+                const SizedBox(height: 10),
+                _buildSheetDetailRow(
+                  tokens,
+                  'Email',
+                  email.isNotEmpty ? email : 'Not provided',
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: tokens.primary,
+                    foregroundColor: tokens.onPrimary,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                  label: const Text(
+                    'Message',
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    _startDirectChat(colleague);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSheetDetailRow(PcTokens tokens, String label, String value) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: TextStyle(color: tokens.textMuted, fontSize: 13),
+        ),
+        const SizedBox(width: 16),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              color: tokens.textPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Future<void> _startDirectChat(Map<String, dynamic> colleague) async {
@@ -167,282 +422,424 @@ class _EmployeeDirectoryTabState extends State<EmployeeDirectoryTab> {
           ),
         ),
         Expanded(
-          child: StreamBuilder<List<Map<String, dynamic>>>(
-            stream: DBService.instance.streamFirmMembers(widget.firm.firmId),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return Center(
-                  child: CircularProgressIndicator(color: primaryColor),
-                );
-              }
+          child: StreamBuilder<List<Department>>(
+            stream: widget.departmentsStream ??
+                DBService.instance.streamDepartments(widget.firm.firmId),
+            builder: (context, deptSnapshot) {
+              final departments = (deptSnapshot.data ?? [])
+                  .where((d) => d.isActive)
+                  .toList()
+                ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+              final Map<String, String> deptNamesById = {
+                for (final d in departments) d.deptId: d.name,
+              };
 
-              var members = snapshot.data ?? [];
-              members = members.where((m) => m['uid'] != widget.uid).toList();
-
-              if (_searchQuery.isNotEmpty) {
-                members = members.where((m) {
-                  final name = (m['name'] as String? ?? '').toLowerCase();
-                  final role = (m['role'] as String? ?? '').toLowerCase();
-                  final title = (m['jobTitle'] as String? ?? '').toLowerCase();
-                  return name.contains(_searchQuery) ||
-                      role.contains(_searchQuery) ||
-                      title.contains(_searchQuery);
-                }).toList();
-              }
-
-              if (members.isEmpty) {
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.person_search_rounded,
-                          size: 46,
-                          color: tokens.textMuted,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          _searchQuery.isNotEmpty
-                              ? 'No colleagues found matching "$_searchQuery".'
-                              : 'No other colleagues registered in this firm yet.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: tokens.textMuted, fontSize: 13.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-
-              return ListView.builder(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.isCompactInspector ? 12 : 16,
-                  vertical: 4,
-                ),
-                itemCount: members.length,
-                itemBuilder: (context, index) {
-                  final colleague = members[index];
-                  final String name =
-                      colleague['name'] as String? ?? 'Colleague';
-                  final String role =
-                      colleague['role'] as String? ?? 'employee';
-                  final String jobTitle = colleague['jobTitle'] as String? ??
-                      (role == 'admin' ? 'Firm Admin' : 'Employee');
-                  final String avatarUrl =
-                      colleague['avatarUrl'] as String? ??
-                          colleague['image'] as String? ??
-                          '';
-                  final String colUid = colleague['uid'] as String? ?? '';
-                  final bool isStarting = _loadingUid == colUid;
-
-                  MediaRef? colAvatar;
-                  if (colleague['avatar'] is Map) {
-                    colAvatar = MediaRef.fromMap(
-                      Map<String, dynamic>.from(colleague['avatar'] as Map),
+              return StreamBuilder<List<Map<String, dynamic>>>(
+                stream: widget.membersStream ??
+                    DBService.instance.streamFirmMembers(widget.firm.firmId),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return Center(
+                      child: CircularProgressIndicator(color: primaryColor),
                     );
                   }
 
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: widget.isCompactInspector ? 10 : 14,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tokens.surface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: tokens.border),
-                    ),
-                    child: Row(
-                      children: [
-                        PcAvatar(
-                          avatar: colAvatar,
-                          legacyUrl: avatarUrl,
-                          name: name,
-                          radius: widget.isCompactInspector ? 18 : 21,
-                          backgroundColor: tokens.primarySoft,
-                          foregroundColor: primaryColor,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                  final allMembers = (snapshot.data ?? [])
+                      .where((m) => m['uid'] != widget.uid)
+                      .toList();
+                  final bool hasUnassigned = allMembers.any((m) {
+                    final dId = m['departmentId'] as String?;
+                    return dId == null || dId.isEmpty;
+                  });
+
+                  var members = allMembers;
+                  if (_selectedDepartmentId == _unassignedFilter) {
+                    members = members.where((m) {
+                      final dId = m['departmentId'] as String?;
+                      return dId == null || dId.isEmpty;
+                    }).toList();
+                  } else if (_selectedDepartmentId != null) {
+                    members = members
+                        .where((m) => m['departmentId'] == _selectedDepartmentId)
+                        .toList();
+                  }
+
+                  if (_searchQuery.isNotEmpty) {
+                    members = members.where((m) {
+                      final name = (m['name'] as String? ?? '').toLowerCase();
+                      final role = (m['role'] as String? ?? '').toLowerCase();
+                      final title =
+                          (m['jobTitle'] as String? ?? '').toLowerCase();
+                      final deptName =
+                          (deptNamesById[m['departmentId']] ?? '')
+                              .toLowerCase();
+                      return name.contains(_searchQuery) ||
+                          role.contains(_searchQuery) ||
+                          title.contains(_searchQuery) ||
+                          deptName.contains(_searchQuery);
+                    }).toList();
+                  }
+
+                  return Column(
+                    children: [
+                      if (departments.isNotEmpty || hasUnassigned)
+                        SizedBox(
+                          height: 40,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: widget.isCompactInspector ? 12 : 16,
+                              vertical: 4,
+                            ),
                             children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: tokens.textPrimary,
-                                        fontSize:
-                                            widget.isCompactInspector ? 13.5 : 14.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  if (role == 'lead') ...[
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: tokens.projectSoft,
-                                        borderRadius: BorderRadius.circular(5),
-                                      ),
-                                      child: Text(
-                                        'LEAD',
-                                        style: TextStyle(
-                                          color: tokens.projectAccent,
-                                          fontSize: 8.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                  if (role == 'admin' ||
-                                      role == 'super_admin') ...[
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: tokens.warningSoft,
-                                        borderRadius: BorderRadius.circular(5),
-                                      ),
-                                      child: Text(
-                                        'ADMIN',
-                                        style: TextStyle(
-                                          color: tokens.warningAccent,
-                                          fontSize: 8.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
+                              _buildDepartmentChip(
+                                tokens: tokens,
+                                label: 'All',
+                                selected: _selectedDepartmentId == null,
+                                onTap: () =>
+                                    setState(() => _selectedDepartmentId = null),
                               ),
-                              const SizedBox(height: 2),
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      jobTitle,
-                                      style: TextStyle(
-                                        color: tokens.textMuted,
-                                        fontSize: 12,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (colleague['departmentId'] != null &&
-                                      (colleague['departmentId'] as String)
-                                          .isNotEmpty)
-                                    StreamBuilder<
-                                        DocumentSnapshot<Map<String, dynamic>>>(
-                                      stream: FirebaseFirestore.instance
-                                          .collection('Firms')
-                                          .doc(widget.firm.firmId)
-                                          .collection('departments')
-                                          .doc(colleague['departmentId'] as String)
-                                          .snapshots(),
-                                      builder: (ctx, dSnap) {
-                                        final dName =
-                                            dSnap.data?.data()?['name'] as String?;
-                                        if (dName == null || dName.isEmpty) {
-                                          return const SizedBox.shrink();
-                                        }
-                                        return Text(
-                                          ' • $dName',
-                                          style: TextStyle(
-                                            color: primaryColor,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                ],
-                              ),
+                              for (final dept in departments)
+                                _buildDepartmentChip(
+                                  tokens: tokens,
+                                  label: dept.name,
+                                  selected:
+                                      _selectedDepartmentId == dept.deptId,
+                                  onTap: () => setState(() {
+                                    _selectedDepartmentId =
+                                        _selectedDepartmentId == dept.deptId
+                                            ? null
+                                            : dept.deptId;
+                                  }),
+                                ),
+                              if (hasUnassigned)
+                                _buildDepartmentChip(
+                                  tokens: tokens,
+                                  label: 'Unassigned',
+                                  selected: _selectedDepartmentId ==
+                                      _unassignedFilter,
+                                  onTap: () => setState(() {
+                                    _selectedDepartmentId =
+                                        _selectedDepartmentId ==
+                                                _unassignedFilter
+                                            ? null
+                                            : _unassignedFilter;
+                                  }),
+                                ),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        widget.isCompactInspector
-                            ? IconButton(
-                                tooltip: 'Message $name',
-                                icon: isStarting
-                                    ? SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: primaryColor,
-                                        ),
-                                      )
-                                    : Icon(
-                                        Icons.chat_bubble_outline_rounded,
-                                        size: 18,
-                                        color: primaryColor,
+                      Expanded(
+                        child: members.isEmpty
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(32),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.person_search_rounded,
+                                        size: 46,
+                                        color: tokens.textMuted,
                                       ),
-                                onPressed: isStarting
-                                    ? null
-                                    : () => _startDirectChat(colleague),
-                              )
-                            : ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: tokens.primarySoft,
-                                  foregroundColor: primaryColor,
-                                  elevation: 0,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 13,
-                                    vertical: 8,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    side: BorderSide(color: tokens.primaryBorder),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        _searchQuery.isNotEmpty
+                                            ? 'No colleagues found matching "$_searchQuery".'
+                                            : (_selectedDepartmentId != null
+                                                ? 'No colleagues in this department.'
+                                                : 'No other colleagues registered in this firm yet.'),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: tokens.textMuted,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                onPressed: isStarting
-                                    ? null
-                                    : () => _startDirectChat(colleague),
-                                child: isStarting
-                                    ? SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: primaryColor,
-                                        ),
-                                      )
-                                    : const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.chat_bubble_outline_rounded,
-                                            size: 14,
-                                          ),
-                                          SizedBox(width: 5),
-                                          Text(
-                                            'Message',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
+                              )
+                            : ListView.builder(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal:
+                                      widget.isCompactInspector ? 12 : 16,
+                                  vertical: 6,
+                                ),
+                                itemCount: members.length,
+                                itemBuilder: (context, index) {
+                                  final colleague = members[index];
+                                  final String name =
+                                      colleague['name'] as String? ??
+                                          'Colleague';
+                                  final String role =
+                                      colleague['role'] as String? ??
+                                          'employee';
+                                  final String jobTitle =
+                                      colleague['jobTitle'] as String? ??
+                                          _formatRoleLabel(role);
+                                  final String avatarUrl =
+                                      colleague['avatarUrl'] as String? ??
+                                          colleague['image'] as String? ??
+                                          '';
+                                  final String colUid =
+                                      colleague['uid'] as String? ?? '';
+                                  final bool isStarting =
+                                      _loadingUid == colUid;
+                                  final String? deptId =
+                                      colleague['departmentId'] as String?;
+                                  final String? deptName = deptId != null
+                                      ? deptNamesById[deptId]
+                                      : null;
+                                  final DateTime? lastSeen =
+                                      _parseLastSeen(colleague);
+                                  final bool isOnline = lastSeen != null &&
+                                      DateTime.now()
+                                              .difference(lastSeen)
+                                              .abs()
+                                              .inMinutes <=
+                                          5;
+
+                                  MediaRef? colAvatar;
+                                  if (colleague['avatar'] is Map) {
+                                    colAvatar = MediaRef.fromMap(
+                                      Map<String, dynamic>.from(
+                                        colleague['avatar'] as Map,
                                       ),
+                                    );
+                                  }
+
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Material(
+                                      color: tokens.surface,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        side: BorderSide(color: tokens.border),
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        onTap: () =>
+                                            _showColleagueProfileSheet(
+                                          context: context,
+                                          colleague: colleague,
+                                          departmentName: deptName,
+                                          tokens: tokens,
+                                        ),
+                                        child: Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal:
+                                                widget.isCompactInspector
+                                                    ? 10
+                                                    : 14,
+                                            vertical: 11,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Stack(
+                                                clipBehavior: Clip.none,
+                                                children: [
+                                                  PcAvatar(
+                                                    avatar: colAvatar,
+                                                    legacyUrl: avatarUrl,
+                                                    name: name,
+                                                    radius: widget
+                                                            .isCompactInspector
+                                                        ? 18
+                                                        : 21,
+                                                    backgroundColor:
+                                                        tokens.primarySoft,
+                                                    foregroundColor:
+                                                        tokens.textPrimary,
+                                                  ),
+                                                  if (lastSeen != null)
+                                                    Positioned(
+                                                      right: -1,
+                                                      bottom: -1,
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .all(1.5),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: tokens.surface,
+                                                          shape:
+                                                              BoxShape.circle,
+                                                        ),
+                                                        child: CircleAvatar(
+                                                          radius: 4.5,
+                                                          backgroundColor:
+                                                              isOnline
+                                                                  ? tokens
+                                                                      .online
+                                                                  : tokens
+                                                                      .textMuted,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Row(
+                                                      children: [
+                                                        Flexible(
+                                                          child: Text(
+                                                            name,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              color: tokens
+                                                                  .textPrimary,
+                                                              fontSize: widget
+                                                                      .isCompactInspector
+                                                                  ? 13.5
+                                                                  : 14.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        if (role == 'lead') ...[
+                                                          const SizedBox(
+                                                              width: 6),
+                                                          Container(
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                              horizontal: 6,
+                                                              vertical: 1.5,
+                                                            ),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: tokens
+                                                                  .surfaceSubtle,
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          5),
+                                                              border:
+                                                                  Border.all(
+                                                                color: tokens
+                                                                    .border,
+                                                              ),
+                                                            ),
+                                                            child: Text(
+                                                              'LEAD',
+                                                              style: TextStyle(
+                                                                color: tokens
+                                                                    .textPrimary,
+                                                                fontSize: 8.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w800,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                        if (role == 'admin' ||
+                                                            role ==
+                                                                'super_admin') ...[
+                                                          const SizedBox(
+                                                              width: 6),
+                                                          Container(
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                              horizontal: 6,
+                                                              vertical: 1.5,
+                                                            ),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                              color: tokens
+                                                                  .warningSoft,
+                                                              borderRadius:
+                                                                  BorderRadius
+                                                                      .circular(
+                                                                          5),
+                                                            ),
+                                                            child: Text(
+                                                              'ADMIN',
+                                                              style: TextStyle(
+                                                                color: tokens
+                                                                    .warningAccent,
+                                                                fontSize: 8.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w800,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ],
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Row(
+                                                      children: [
+                                                        Flexible(
+                                                          child: Text(
+                                                            deptName != null &&
+                                                                    deptName
+                                                                        .isNotEmpty
+                                                                ? '$jobTitle • $deptName'
+                                                                : jobTitle,
+                                                            style: TextStyle(
+                                                              color: tokens
+                                                                  .textSecondary,
+                                                              fontSize: 12,
+                                                            ),
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              IconButton(
+                                                tooltip: 'Message $name',
+                                                icon: isStarting
+                                                    ? SizedBox(
+                                                        width: 16,
+                                                        height: 16,
+                                                        child:
+                                                            CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                          color: primaryColor,
+                                                        ),
+                                                      )
+                                                    : Icon(
+                                                        Icons
+                                                            .chat_bubble_outline_rounded,
+                                                        size: 19,
+                                                        color:
+                                                            tokens.textSecondary,
+                                                      ),
+                                                onPressed: isStarting
+                                                    ? null
+                                                    : () => _startDirectChat(
+                                                        colleague),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
-                      ],
-                    ),
+                      ),
+                    ],
                   );
                 },
               );

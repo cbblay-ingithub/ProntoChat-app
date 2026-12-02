@@ -171,7 +171,8 @@ class _NoticeComposerScreenState extends State<NoticeComposerScreen> {
   }
 
   void _updateAudienceDisplayNames() {
-    if (_selectedAudienceKeys.contains('firm')) {
+    if (_selectedAudienceKeys.contains('all') ||
+        _selectedAudienceKeys.contains('firm')) {
       _selectedAudienceNames = ['Everyone'];
       return;
     }

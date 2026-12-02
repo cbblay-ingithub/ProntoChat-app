@@ -100,6 +100,18 @@ class PcTokens extends ThemeExtension<PcTokens> {
     return raw;
   }
 
+  /// Ensures firm accent colors remain crisp and legible on deep slate dark surfaces.
+  static Color readableAccentOnDark(Color raw) {
+    final hsl = HSLColor.fromColor(raw);
+    if (raw.computeLuminance() < 0.22 || hsl.lightness < 0.56) {
+      return hsl
+          .withLightness(0.62)
+          .withSaturation((hsl.saturation * 1.05).clamp(0.45, 0.95))
+          .toColor();
+    }
+    return raw;
+  }
+
   /// Picks white or deep slate foreground depending on luminance of [bg].
   static Color contrastOn(Color bg) {
     return ThemeData.estimateBrightnessForColor(bg) == Brightness.dark
@@ -111,22 +123,27 @@ class PcTokens extends ThemeExtension<PcTokens> {
     final accent = readableAccentOnLight(primaryColor);
     final onAccent = contrastOn(accent);
 
+    final canvasTint = Color.lerp(const Color(0xFFF8FAFC), accent, 0.02)!;
+    final subtleTint = Color.lerp(const Color(0xFFF1F5F9), accent, 0.03)!;
+    final sidebarTint = Color.lerp(const Color(0xFFF4F6F9), accent, 0.025)!;
+    final railTint = Color.lerp(const Color(0xFFEEF2F6), accent, 0.035)!;
+
     return PcTokens(
-      canvas: const Color(0xFFF8FAFC),
+      canvas: canvasTint,
       surface: const Color(0xFFFFFFFF),
-      surfaceSubtle: const Color(0xFFF1F5F9),
-      sidebarBg: const Color(0xFFF4F6F9),
-      railBg: const Color(0xFFEEF2F6),
+      surfaceSubtle: subtleTint,
+      sidebarBg: sidebarTint,
+      railBg: railTint,
       border: const Color(0xFFE2E8F0),
       borderStrong: const Color(0xFFCBD5E1),
       textPrimary: const Color(0xFF0F172A),
       textSecondary: const Color(0xFF475569),
-      textMuted: const Color(0xFF64748B),
+      textMuted: const Color(0xFF526075),
       primary: accent,
       onPrimary: onAccent,
       primarySoft: accent.withValues(alpha: 0.10),
       primaryBorder: accent.withValues(alpha: 0.24),
-      incomingBubble: const Color(0xFFF1F5F9),
+      incomingBubble: subtleTint,
       incomingBubbleText: const Color(0xFF0F172A),
       outgoingBubble: accent,
       outgoingBubbleText: onAccent,
@@ -140,6 +157,48 @@ class PcTokens extends ThemeExtension<PcTokens> {
       warningSoft: const Color(0xFFFEF3C7),
       infoAccent: const Color(0xFF0284C7),
       infoSoft: const Color(0xFFE0F2FE),
+    );
+  }
+
+  factory PcTokens.dark({Color primaryColor = defaultBrandBlue}) {
+    final accent = readableAccentOnDark(primaryColor);
+    final onAccent = contrastOn(accent);
+
+    final canvasTint = Color.lerp(const Color(0xFF0B1120), accent, 0.03)!;
+    final surfaceTint = Color.lerp(const Color(0xFF111827), accent, 0.03)!;
+    final subtleTint = Color.lerp(const Color(0xFF1E293B), accent, 0.04)!;
+    final sidebarTint = Color.lerp(const Color(0xFF0F172A), accent, 0.03)!;
+    final railTint = Color.lerp(const Color(0xFF0C1322), accent, 0.035)!;
+
+    return PcTokens(
+      canvas: canvasTint,
+      surface: surfaceTint,
+      surfaceSubtle: subtleTint,
+      sidebarBg: sidebarTint,
+      railBg: railTint,
+      border: const Color(0xFF263348),
+      borderStrong: const Color(0xFF3B4C68),
+      textPrimary: const Color(0xFFF8FAFC),
+      textSecondary: const Color(0xFFCBD5E1),
+      textMuted: const Color(0xFF94A3B8),
+      primary: accent,
+      onPrimary: onAccent,
+      primarySoft: accent.withValues(alpha: 0.18),
+      primaryBorder: accent.withValues(alpha: 0.36),
+      incomingBubble: subtleTint,
+      incomingBubbleText: const Color(0xFFF8FAFC),
+      outgoingBubble: accent,
+      outgoingBubbleText: onAccent,
+      online: const Color(0xFF34D399),
+      urgentBg: const Color(0xFF3B1319),
+      urgentBorder: const Color(0xFF7F1D1D),
+      urgentText: const Color(0xFFFCA5A5),
+      projectAccent: const Color(0xFFA78BFA),
+      projectSoft: const Color(0xFF2E1065),
+      warningAccent: const Color(0xFFFBBF24),
+      warningSoft: const Color(0xFF422006),
+      infoAccent: const Color(0xFF38BDF8),
+      infoSoft: const Color(0xFF082F49),
     );
   }
 
@@ -243,11 +302,13 @@ class PcTokens extends ThemeExtension<PcTokens> {
 }
 
 extension PcThemeContext on BuildContext {
-  /// Returns active [PcTokens] or falls back to clean light tokens derived from Theme primary.
+  /// Returns active [PcTokens] or falls back to clean tokens matching active brightness.
   PcTokens get pcTokens {
     final theme = Theme.of(this);
     return theme.extension<PcTokens>() ??
-        PcTokens.light(primaryColor: theme.colorScheme.primary);
+        (theme.brightness == Brightness.dark
+            ? PcTokens.dark(primaryColor: theme.colorScheme.primary)
+            : PcTokens.light(primaryColor: theme.colorScheme.primary));
   }
 }
 
@@ -279,10 +340,142 @@ class PcThemeBuilder {
       onError: Colors.white,
     );
 
+    return _buildThemeData(
+      brightness: Brightness.light,
+      tokens: tokens,
+      colorScheme: colorScheme,
+    );
+  }
+
+  static ThemeData buildDarkTheme({
+    Color primaryColor = PcTokens.defaultBrandBlue,
+    Color? secondaryColor,
+  }) {
+    final tokens = PcTokens.dark(primaryColor: primaryColor);
+    final secondary = secondaryColor != null
+        ? PcTokens.readableAccentOnDark(secondaryColor)
+        : tokens.primary;
+
+    final colorScheme = ColorScheme.dark(
+      primary: tokens.primary,
+      onPrimary: tokens.onPrimary,
+      primaryContainer: tokens.primarySoft,
+      onPrimaryContainer: tokens.primary,
+      secondary: secondary,
+      onSecondary: PcTokens.contrastOn(secondary),
+      surface: tokens.surface,
+      onSurface: tokens.textPrimary,
+      surfaceContainerHighest: tokens.surfaceSubtle,
+      outline: tokens.border,
+      outlineVariant: tokens.borderStrong,
+      error: tokens.urgentText,
+      onError: const Color(0xFF0F172A),
+    );
+
+    return _buildThemeData(
+      brightness: Brightness.dark,
+      tokens: tokens,
+      colorScheme: colorScheme,
+    );
+  }
+
+  static ThemeData _buildThemeData({
+    required Brightness brightness,
+    required PcTokens tokens,
+    required ColorScheme colorScheme,
+  }) {
+
+    const fontFallback = <String>[
+      'Plus Jakarta Sans',
+      'Inter',
+      'SF Pro Text',
+      'Roboto',
+      'sans-serif',
+    ];
+
+    final textTheme = TextTheme(
+      headlineSmall: TextStyle(
+        color: tokens.textPrimary,
+        fontSize: 22,
+        fontWeight: FontWeight.w700,
+        height: 1.24,
+        letterSpacing: -0.35,
+        fontFamilyFallback: fontFallback,
+      ),
+      titleLarge: TextStyle(
+        color: tokens.textPrimary,
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
+        height: 1.28,
+        letterSpacing: -0.2,
+        fontFamilyFallback: fontFallback,
+      ),
+      titleMedium: TextStyle(
+        color: tokens.textPrimary,
+        fontSize: 15.5,
+        fontWeight: FontWeight.w600,
+        height: 1.32,
+        letterSpacing: -0.1,
+        fontFamilyFallback: fontFallback,
+      ),
+      titleSmall: TextStyle(
+        color: tokens.textPrimary,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        height: 1.32,
+        fontFamilyFallback: fontFallback,
+      ),
+      bodyLarge: TextStyle(
+        color: tokens.textPrimary,
+        fontSize: 15,
+        fontWeight: FontWeight.w400,
+        height: 1.45,
+        fontFamilyFallback: fontFallback,
+      ),
+      bodyMedium: TextStyle(
+        color: tokens.textPrimary,
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        height: 1.42,
+        fontFamilyFallback: fontFallback,
+      ),
+      bodySmall: TextStyle(
+        color: tokens.textSecondary,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w400,
+        height: 1.35,
+        fontFamilyFallback: fontFallback,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      labelLarge: TextStyle(
+        color: tokens.textPrimary,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        height: 1.2,
+        fontFamilyFallback: fontFallback,
+      ),
+      labelMedium: TextStyle(
+        color: tokens.textSecondary,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        height: 1.2,
+        fontFamilyFallback: fontFallback,
+      ),
+      labelSmall: TextStyle(
+        color: tokens.textMuted,
+        fontSize: 11,
+        fontWeight: FontWeight.w500,
+        height: 1.2,
+        fontFamilyFallback: fontFallback,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.light,
+      brightness: brightness,
       colorScheme: colorScheme,
+      textTheme: textTheme,
       scaffoldBackgroundColor: tokens.canvas,
       canvasColor: tokens.surface,
       cardColor: tokens.surface,

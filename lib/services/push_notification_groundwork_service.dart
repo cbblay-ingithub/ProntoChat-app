@@ -69,9 +69,16 @@ class PushNotificationGroundworkService {
   /// Handles incoming push notification payload tap routing.
   /// Routes through our router to the exact chat and message independent of deep link configuration.
   void handleNotificationTap(BuildContext context, Map<String, dynamic> data) {
+    final noticeId = data['noticeId'] as String?;
     final conversationId = data['conversationId'] as String?;
     final firmId = data['firmId'] as String?;
     final messageId = data['messageId'] as String?;
+
+    if (noticeId != null && noticeId.isNotEmpty) {
+      final query = (firmId != null && firmId.isNotEmpty) ? '?firmId=$firmId' : '';
+      context.push('/notice/$noticeId$query');
+      return;
+    }
 
     if (conversationId == null || firmId == null) return;
 

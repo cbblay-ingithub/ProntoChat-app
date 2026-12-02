@@ -260,7 +260,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: available.length,
-                      separatorBuilder: (_, __) =>
+                      separatorBuilder: (_, _) =>
                           Divider(height: 1, color: tokens.border),
                       itemBuilder: (context, index) {
                         final m = available[index];
@@ -324,8 +324,6 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
       builder: (context, memberSnap) {
         final memberData = memberSnap.data?.data() ?? {};
         final userRole = memberData['role'] as String? ?? 'employee';
-        final canPost = _canPost(userRole);
-
         return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance
               .collection('Firms')
@@ -336,6 +334,11 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
             if (firmSnap.hasData && firmSnap.data!.exists) {
               firm = Firm.fromFirestore(firmSnap.data!);
             }
+            final effectiveRole =
+                (userRole == 'employee' && firm != null && firm.adminId == widget.uid)
+                    ? 'admin'
+                    : userRole;
+            final canPost = _canPost(effectiveRole);
 
             return UnifiedChatView(
               kind: kind,
@@ -346,7 +349,7 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
               subtitle: widget.subtitle,
               currentUid: widget.uid,
               currentUserName: widget.userName,
-              currentUserRole: userRole,
+              currentUserRole: effectiveRole,
               primaryColor: widget.channelType == ChannelType.project
                   ? tokens.projectAccent
                   : tokens.primary,

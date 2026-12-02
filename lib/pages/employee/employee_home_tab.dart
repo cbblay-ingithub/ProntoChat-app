@@ -1,13 +1,17 @@
 import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../../models/active_chat_selection.dart';
 import '../../models/firm.dart';
 import '../../models/membership.dart';
+import '../../models/mention_inbox_item.dart';
 import '../../models/notice_model.dart';
+import '../../models/poll_model.dart';
 import '../../screens/employee/channel_chat_screen.dart';
+import '../../screens/employee/firm_chat_screen.dart';
+import '../../screens/employee/mentions_screen.dart';
 import '../../screens/notices/notice_composer_screen.dart';
 import '../../screens/notices/notice_detail_screen.dart';
+import '../../screens/notices/notices_page.dart';
 import '../../services/db_service.dart';
 import '../../services/notices_service.dart';
 import '../../services/urgent_notice_notifier_service.dart';
@@ -15,10 +19,12 @@ import '../../theme/pc_tokens.dart';
 import '../../widgets/chat/unified_chat_view.dart';
 import '../../widgets/common/pc_logo.dart';
 import '../../widgets/notices/notice_card.dart';
+import '../../widgets/notices/notices_feed_view.dart';
 import '../search_page.dart';
 
-/// Home tab serving as the workspace portal and official noticeboard.
-/// Adapts between full-bleed mobile scroll and centered max-width Web canvas.
+/// Home tab serving as a live workspace feed:
+/// compact greeting, pinned/urgent notices, mentions, polls awaiting vote,
+/// and latest notices.
 class EmployeeHomeTab extends StatefulWidget {
   final String uid;
   final String userName;
@@ -26,6 +32,13 @@ class EmployeeHomeTab extends StatefulWidget {
   final void Function(int tabIndex) onNavigateToTab;
   final ValueChanged<ActiveChatSelection>? onOpenChat;
   final bool isWideLayout;
+  final Stream<Membership?>? memberStream;
+  final Stream<List<MentionInboxItem>>? mentionsStream;
+  final Future<List<AwaitingPollItem>> Function()? awaitingPollsLoader;
+  final NoticesStreamFactory? noticesStreamFactory;
+  final Stream<NoticeUserState>? noticeUserStateStream;
+  final ValueChanged<String>? onFirstWeekStepDone;
+  final VoidCallback? onDismissFirstWeek;
 
   const EmployeeHomeTab({
     super.key,
@@ -35,6 +48,13 @@ class EmployeeHomeTab extends StatefulWidget {
     required this.onNavigateToTab,
     this.onOpenChat,
     this.isWideLayout = false,
+    this.memberStream,
+    this.mentionsStream,
+    this.awaitingPollsLoader,
+    this.noticesStreamFactory,
+    this.noticeUserStateStream,
+    this.onFirstWeekStepDone,
+    this.onDismissFirstWeek,
   });
 
   @override
@@ -44,173 +64,224 @@ class EmployeeHomeTab extends StatefulWidget {
 class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   final ScrollController _scrollController = ScrollController();
 
-  List<NoticeModel> _notices = [];
-  List<NoticeModel> _pinnedNotices = [];
-  NoticeModel? _urgentNotice;
-  bool _urgentDismissed = false;
-
-  bool _isLoading = true;
-  bool _isFetchingMore = false;
-  bool _hasMore = true;
-  DocumentSnapshot? _lastDoc;
-
-  DateTime? _lastSeenAt;
-  StreamSubscription? _lastSeenSub;
-  StreamSubscription? _urgentSub;
   StreamSubscription? _memberSub;
+  StreamSubscription<List<MentionInboxItem>>? _mentionsSub;
   Membership? _myMembership;
+  bool _membershipResolved = false;
+  int _feedRefreshSeed = 0;
+
+  List<MentionInboxItem> _unreadMentions = const [];
+  List<AwaitingPollItem> _awaitingPolls = const [];
+  bool _isLoadingPolls = true;
+  final Set<String> _votingPollIds = {};
+  final Set<String> _optimisticFirstWeekDone = {};
+  bool _optimisticFirstWeekDismissed = false;
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
+    _mentionsSub = _resolveMentionsStream().listen(
+      (items) {
+        if (mounted) {
+          setState(() => _unreadMentions = items);
+        }
+      },
+      onError: (_) {},
+    );
 
-    _memberSub = DBService.instance
-        .streamMember(widget.firm.firmId, widget.uid)
-        .listen((doc) {
-      if (doc.exists && mounted) {
-        final newMembership = Membership.fromFirestore(doc);
-        final shouldRefresh = _myMembership == null ||
-            _myMembership?.departmentId != newMembership.departmentId;
+    final memberStream = widget.memberStream ??
+        DBService.instance
+            .streamMember(widget.firm.firmId, widget.uid)
+            .map((doc) => doc.exists ? Membership.fromFirestore(doc) : null);
+
+    _memberSub = memberStream.listen(
+      (newMembership) {
+        if (!mounted) return;
+        final firstResolution = !_membershipResolved;
+        final deptChanged =
+            _myMembership?.departmentId != newMembership?.departmentId;
         setState(() {
           _myMembership = newMembership;
+          _membershipResolved = true;
         });
-        _listenUrgentNotice();
-        if (shouldRefresh) {
-          _loadInitialData(forceRefresh: true);
+        if (firstResolution || deptChanged) {
+          _loadAwaitingPolls();
+          if (widget.noticesStreamFactory == null) {
+            UrgentNoticeNotifierService.instance.startListening(
+              firmId: widget.firm.firmId,
+              uid: widget.uid,
+              userDepartmentId: newMembership?.departmentId,
+              context: context,
+              onOpenNotice: _openNoticeDetail,
+            );
+          }
         }
-      }
-    });
+      },
+      onError: (_) {
+        if (mounted && !_membershipResolved) {
+          setState(() => _membershipResolved = true);
+          _loadAwaitingPolls();
+        }
+      },
+    );
+  }
 
-    _lastSeenSub = NoticesService.instance
-        .streamLastSeenAt(widget.firm.firmId, widget.uid)
-        .listen((lastSeen) {
+  Stream<List<MentionInboxItem>> _resolveMentionsStream() {
+    if (widget.mentionsStream != null) return widget.mentionsStream!;
+    return DBService.instance
+        .streamUnreadMentions(
+          firmId: widget.firm.firmId,
+          uid: widget.uid,
+          limit: 5,
+        )
+        .map((snap) => snap.docs
+            .map((d) => MentionInboxItem.fromFirestore(d))
+            .where((m) => !m.read)
+            .toList());
+  }
+
+  Future<void> _loadAwaitingPolls() async {
+    if (mounted && _awaitingPolls.isEmpty) {
+      setState(() => _isLoadingPolls = true);
+    }
+    try {
+      final polls = widget.awaitingPollsLoader != null
+          ? await widget.awaitingPollsLoader!()
+          : await DBService.instance.fetchAwaitingPolls(
+              firmId: widget.firm.firmId,
+              uid: widget.uid,
+              departmentId: _myMembership?.departmentId,
+              limit: 5,
+            );
       if (mounted) {
-        setState(() => _lastSeenAt = lastSeen);
+        setState(() {
+          _awaitingPolls = polls;
+          _isLoadingPolls = false;
+        });
       }
-    });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingPolls = false);
+      }
+    }
+  }
 
-    _loadInitialData();
-    NoticesService.instance.updateLastSeenAt(widget.firm.firmId, widget.uid);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      UrgentNoticeNotifierService.instance.startListening(
-        firmId: widget.firm.firmId,
-        userDepartmentId: _myMembership?.departmentId,
-        context: context,
-        onOpenNotice: _openNoticeDetail,
+  Future<void> _castQuickVote(AwaitingPollItem item, String optionId) async {
+    if (_votingPollIds.contains(item.messageId)) return;
+    setState(() => _votingPollIds.add(item.messageId));
+    try {
+      await DBService.instance.castPollVote(
+        firmId: item.firmId,
+        conversationId: item.conversationId,
+        pollMessageId: item.messageId,
+        uid: widget.uid,
+        optionIds: [optionId],
       );
-    });
+      if (mounted) {
+        setState(() {
+          _awaitingPolls = _awaitingPolls
+              .where((p) => p.messageId != item.messageId)
+              .toList();
+          _votingPollIds.remove(item.messageId);
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _votingPollIds.remove(item.messageId));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not submit vote: $e')),
+        );
+      }
+    }
+  }
+
+  void _openConversationChannel({
+    required String conversationId,
+    required String title,
+    required String kind,
+    String? departmentId,
+  }) {
+    final UnifiedChatKind chatKind;
+    switch (kind) {
+      case 'allStaff':
+        chatKind = UnifiedChatKind.allStaff;
+        break;
+      case 'department':
+        chatKind = UnifiedChatKind.department;
+        break;
+      case 'project':
+        chatKind = UnifiedChatKind.project;
+        break;
+      default:
+        chatKind = UnifiedChatKind.general;
+    }
+
+    if (widget.onOpenChat != null) {
+      widget.onOpenChat!(
+        ActiveChatSelection(
+          kind: chatKind,
+          conversationId: conversationId,
+          title: title,
+          subtitle: 'Channel',
+          departmentId: departmentId,
+        ),
+      );
+      return;
+    }
+
+    if (chatKind == UnifiedChatKind.general) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FirmChatScreen(
+            firmId: widget.firm.firmId,
+            uid: widget.uid,
+            name: widget.userName,
+          ),
+        ),
+      );
+      return;
+    }
+
+    final ChannelType channelType;
+    switch (chatKind) {
+      case UnifiedChatKind.allStaff:
+        channelType = ChannelType.allStaff;
+        break;
+      case UnifiedChatKind.project:
+        channelType = ChannelType.project;
+        break;
+      default:
+        channelType = ChannelType.department;
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChannelChatScreen(
+          channelType: channelType,
+          firmId: widget.firm.firmId,
+          conversationId: conversationId,
+          title: title,
+          uid: widget.uid,
+          userName: widget.userName,
+          departmentId: departmentId,
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
-    _lastSeenSub?.cancel();
-    _urgentSub?.cancel();
     _memberSub?.cancel();
+    _mentionsSub?.cancel();
     UrgentNoticeNotifierService.instance.stopListening();
     super.dispose();
   }
 
-  void _listenUrgentNotice() {
-    _urgentSub?.cancel();
-    _urgentSub = NoticesService.instance
-        .streamLatestUrgentNotice(
-          firmId: widget.firm.firmId,
-          userDepartmentId: _myMembership?.departmentId,
-        )
-        .listen((notice) {
-      if (mounted) {
-        setState(() {
-          _urgentNotice = notice;
-          if (notice != null &&
-              UrgentNoticeNotifierService.instance.isDismissed(notice.id)) {
-            _urgentDismissed = true;
-          }
-        });
-      }
-    });
-  }
-
-  void _onScroll() {
-    if (_scrollController.position.pixels >=
-            _scrollController.position.maxScrollExtent - 250 &&
-        !_isFetchingMore &&
-        _hasMore &&
-        !_isLoading) {
-      _loadMoreNotices();
-    }
-  }
-
-  Future<void> _loadInitialData({bool forceRefresh = false}) async {
-    if (!mounted) return;
-    setState(() => _isLoading = true);
-
-    try {
-      final deptId = _myMembership?.departmentId;
-
-      final results = await Future.wait([
-        NoticesService.instance.fetchFeedNotices(
-          firmId: widget.firm.firmId,
-          userDepartmentId: deptId,
-          limit: 10,
-          forceRefresh: forceRefresh,
-        ),
-        NoticesService.instance.fetchPinnedNotices(
-          firmId: widget.firm.firmId,
-          userDepartmentId: deptId,
-        ),
-      ]);
-
-      if (mounted) {
-        final feed = results[0];
-        final pinned = results[1];
-
-        setState(() {
-          _notices = feed;
-          _pinnedNotices = pinned;
-          _hasMore = feed.length >= 10;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('[EmployeeHomeTab] Error loading notices: $e');
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  Future<void> _loadMoreNotices() async {
-    if (_isFetchingMore || !_hasMore) return;
-    setState(() => _isFetchingMore = true);
-
-    try {
-      final deptId = _myMembership?.departmentId;
-      final moreNotices = await NoticesService.instance.fetchFeedNotices(
-        firmId: widget.firm.firmId,
-        userDepartmentId: deptId,
-        limit: 10,
-        startAfterDoc: _lastDoc,
-      );
-
-      if (mounted) {
-        setState(() {
-          _notices.addAll(moreNotices);
-          _hasMore = moreNotices.length >= 10;
-          _isFetchingMore = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('[EmployeeHomeTab] Error loading more notices: $e');
-      if (mounted) setState(() => _isFetchingMore = false);
-    }
-  }
-
-  void _openNoticeDetail(NoticeModel notice) async {
-    final result = await Navigator.push<bool>(
+  void _openNoticeDetail(NoticeModel notice) {
+    Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => NoticeDetailScreen(
@@ -219,13 +290,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
           currentUid: widget.uid,
           currentUserName: widget.userName,
           currentUserRole: _myMembership?.role.name ?? 'employee',
+          userDepartmentId: _myMembership?.departmentId,
         ),
       ),
     );
-
-    if (result == true && mounted) {
-      _loadInitialData(forceRefresh: true);
-    }
   }
 
   String _getGreeting() {
@@ -245,15 +313,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     final tokens = context.pcTokens;
     final primaryColor = tokens.primary;
 
+    final isAdminOrLead = _myMembership != null &&
+        (_myMembership!.isAdmin || _myMembership!.isLead);
+
     Widget scrollBody = RefreshIndicator(
       color: primaryColor,
       backgroundColor: tokens.surface,
       onRefresh: () async {
-        await _loadInitialData(forceRefresh: true);
-        await NoticesService.instance.updateLastSeenAt(
-          widget.firm.firmId,
-          widget.uid,
-        );
+        setState(() => _feedRefreshSeed++);
+        await _loadAwaitingPolls();
       },
       child: CustomScrollView(
         controller: _scrollController,
@@ -262,100 +330,98 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
           SliverPadding(
             padding: EdgeInsets.symmetric(
               horizontal: widget.isWideLayout ? 28 : 16,
-              vertical: widget.isWideLayout ? 20 : 12,
+              vertical: widget.isWideLayout ? 18 : 12,
             ),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
                 _buildGreetingCard(tokens),
-                const SizedBox(height: 14),
-                if (_urgentNotice != null &&
-                    !_urgentDismissed &&
-                    !_urgentNotice!.isExpired) ...[
-                  _buildUrgentBanner(_urgentNotice!, tokens),
-                  const SizedBox(height: 14),
-                ],
-                _buildQuickLinks(tokens),
-                const SizedBox(height: 22),
-                if (_pinnedNotices.isNotEmpty) ...[
-                  _buildPinnedSection(tokens),
-                  const SizedBox(height: 22),
-                ],
-                Row(
-                  children: [
-                    Icon(Icons.feed_outlined, color: tokens.textSecondary, size: 20),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Recent Notices',
-                      style: TextStyle(
-                        color: tokens.textPrimary,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                const SizedBox(height: 16),
+                if (!_membershipResolved) ...[
+                  _buildMentionsSection(tokens),
+                  const SizedBox(height: 16),
+                  _buildAwaitingPollsSection(tokens),
+                  const SizedBox(height: 16),
+                  const NoticeSkeletonCard(),
+                  const SizedBox(height: 12),
+                  const NoticeSkeletonCard(),
+                  const SizedBox(height: 12),
+                  const NoticeSkeletonCard(),
+                ] else
+                  NoticesFeedView(
+                    key: ValueKey(_feedRefreshSeed),
+                    firm: widget.firm,
+                    uid: widget.uid,
+                    userName: widget.userName,
+                    userRole: _myMembership?.role.name ?? 'employee',
+                    departmentId: _myMembership?.departmentId,
+                    isAdminOrLead: isAdminOrLead,
+                    embedded: true,
+                    splitPinnedUrgent: true,
+                    noticesStreamFactory: widget.noticesStreamFactory,
+                    userStateStream: widget.noticeUserStateStream,
+                    onOpenNotice: _openNoticeDetail,
+                    aboveFeedBuilder: (ctx, pinnedOrUrgent, userState, unreadCount) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_shouldShowFirstWeekChecklist(
+                            userState: userState,
+                            unreadCount: unreadCount,
+                          )) ...[
+                            _buildFirstWeekChecklist(
+                              tokens: tokens,
+                              userState: userState,
+                              unreadCount: unreadCount,
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                          if (pinnedOrUrgent.isNotEmpty) ...[
+                            _buildPinnedUrgentSection(
+                              tokens: tokens,
+                              notices: pinnedOrUrgent,
+                              userState: userState,
+                              primaryColor: primaryColor,
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                          _buildMentionsSection(tokens),
+                          const SizedBox(height: 16),
+                          _buildAwaitingPollsSection(tokens),
+                          const SizedBox(height: 18),
+                        ],
+                      );
+                    },
+                    feedSectionTitle: 'Latest notices',
+                    feedSectionTrailing: TextButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => NoticesPage(
+                              firm: widget.firm,
+                              uid: widget.uid,
+                              userName: widget.userName,
+                              userRole: _myMembership?.role.name ?? 'employee',
+                              departmentId: _myMembership?.departmentId,
+                              isAdminOrLead: isAdminOrLead,
+                            ),
+                          ),
+                        );
+                      },
+                      child: Text(
+                        'View all',
+                        style: TextStyle(
+                          color: primaryColor,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                    const Spacer(),
-                    if (_notices.isNotEmpty)
-                      Text(
-                        '${_notices.length} notices',
-                        style: TextStyle(color: tokens.textMuted, fontSize: 12),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
+                  ),
+                const SizedBox(height: 80),
               ]),
             ),
           ),
-          if (_isLoading)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: CircularProgressIndicator(color: primaryColor),
-                ),
-              ),
-            )
-          else if (_notices.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: _buildEmptyFeedState(tokens),
-            )
-          else
-            SliverPadding(
-              padding: EdgeInsets.symmetric(
-                horizontal: widget.isWideLayout ? 28 : 16,
-              ),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    if (index == _notices.length) {
-                      return _isFetchingMore
-                          ? Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 20),
-                              child: Center(
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: primaryColor,
-                                ),
-                              ),
-                            )
-                          : const SizedBox(height: 80);
-                    }
-
-                    final notice = _notices[index];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: NoticeCard(
-                        notice: notice,
-                        lastSeenAt: _lastSeenAt,
-                        primaryColor: primaryColor,
-                        onTap: () => _openNoticeDetail(notice),
-                      ),
-                    );
-                  },
-                  childCount: _notices.length + 1,
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -440,7 +506,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
               onPressed: () async {
-                final created = await Navigator.push<bool>(
+                final created = await Navigator.push<dynamic>(
                   context,
                   MaterialPageRoute(
                     builder: (_) => NoticeComposerScreen(
@@ -457,7 +523,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
                 );
 
                 if (created != null && mounted) {
-                  _loadInitialData(forceRefresh: true);
+                  setState(() => _feedRefreshSeed++);
                 }
               },
             )
@@ -471,360 +537,81 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            tokens.primarySoft,
-            tokens.surface,
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: tokens.primaryBorder,
-          width: 1,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: tokens.surface,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: tokens.primaryBorder),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircleAvatar(radius: 4, backgroundColor: tokens.primary),
-                    const SizedBox(width: 6),
-                    Text(
-                      widget.firm.name,
-                      style: TextStyle(
-                        color: tokens.primary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Spacer(),
-              if (_myMembership != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.border),
-                  ),
-                  child: Text(
-                    _myMembership!.role.name.toUpperCase(),
-                    style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '${_getGreeting()}, $firstName!',
-            style: TextStyle(
-              color: tokens.textPrimary,
-              fontSize: 21,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.4,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Official company announcements, updates, and department notices.',
-            style: TextStyle(
-              color: tokens.textSecondary,
-              fontSize: 13,
-              height: 1.4,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildUrgentBanner(NoticeModel notice, PcTokens tokens) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: tokens.urgentBg,
+        color: tokens.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tokens.urgentBorder, width: 1.2),
+        border: Border.all(color: tokens.border),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: tokens.urgentText.withValues(alpha: 0.12),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.warning_amber_rounded,
-              color: tokens.urgentText,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      'URGENT NOTICE',
-                      style: TextStyle(
-                        color: tokens.urgentText,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'from ${notice.authorName}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: tokens.textSecondary,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 3),
                 Text(
-                  notice.title,
+                  '${_getGreeting()}, $firstName',
+                  style: TextStyle(
+                    color: tokens.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  widget.firm.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: tokens.textPrimary,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
+                    color: tokens.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
                   ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    InkWell(
-                      onTap: () => _openNoticeDetail(notice),
-                      borderRadius: BorderRadius.circular(7),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.urgentText,
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        child: const Text(
-                          'View Notice',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: () {
-                        UrgentNoticeNotifierService.instance
-                            .dismissLocally(notice.id);
-                        setState(() => _urgentDismissed = true);
-                      },
-                      child: Text(
-                        'Dismiss',
-                        style: TextStyle(
-                          color: tokens.textSecondary,
-                          fontSize: 11.5,
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),
           ),
+          if (_myMembership != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: tokens.surfaceSubtle,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: tokens.border),
+              ),
+              child: Text(
+                _myMembership!.role.name.toUpperCase(),
+                style: TextStyle(
+                  color: tokens.textSecondary,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildQuickLinks(PcTokens tokens) {
-    final deptId = _myMembership?.departmentId;
-
-    return Row(
-      children: [
-        Expanded(
-          child: _QuickLinkCard(
-            title: '#all-staff',
-            subtitle: 'Company',
-            icon: Icons.campaign_rounded,
-            iconColor: tokens.infoAccent,
-            tokens: tokens,
-            onTap: () async {
-              await DBService.instance.ensureAllStaffChannel(widget.firm.firmId);
-              if (!mounted) return;
-              if (widget.onOpenChat != null) {
-                widget.onOpenChat!(ActiveChatSelection.allStaff());
-                return;
-              }
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ChannelChatScreen(
-                    channelType: ChannelType.allStaff,
-                    firmId: widget.firm.firmId,
-                    conversationId: 'all_staff',
-                    title: '#all-staff',
-                    uid: widget.uid,
-                    userName: widget.userName,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _QuickLinkCard(
-            title: deptId != null ? 'Department' : 'Team Chat',
-            subtitle: deptId != null ? 'My Team' : 'Open Chat',
-            icon: Icons.corporate_fare_rounded,
-            iconColor: tokens.primary,
-            tokens: tokens,
-            onTap: () async {
-              if (deptId != null) {
-                final doc = await FirebaseFirestore.instance
-                    .collection('Firms')
-                    .doc(widget.firm.firmId)
-                    .collection('departments')
-                    .doc(deptId)
-                    .get();
-                final data = doc.data() ?? {};
-                final convId = data['conversationId'] as String?;
-                final name = data['name'] as String? ?? 'Department';
-
-                if (convId != null && convId.isNotEmpty && mounted) {
-                  if (widget.onOpenChat != null) {
-                    widget.onOpenChat!(
-                      ActiveChatSelection(
-                        kind: UnifiedChatKind.department,
-                        conversationId: convId,
-                        title: name,
-                        subtitle: 'Department Channel',
-                        departmentId: deptId,
-                      ),
-                    );
-                    return;
-                  }
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ChannelChatScreen(
-                        channelType: ChannelType.department,
-                        firmId: widget.firm.firmId,
-                        conversationId: convId,
-                        title: name,
-                        uid: widget.uid,
-                        userName: widget.userName,
-                        departmentId: deptId,
-                      ),
-                    ),
-                  );
-                  return;
-                }
-              }
-              if (widget.onOpenChat != null) {
-                widget.onOpenChat!(
-                  ActiveChatSelection.general(
-                    widget.firm.firmId,
-                    widget.firm.name,
-                  ),
-                );
-                return;
-              }
-              widget.onNavigateToTab(1);
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _QuickLinkCard(
-            title: 'Message',
-            subtitle: 'Direct Chats',
-            icon: Icons.chat_bubble_outline_rounded,
-            iconColor: const Color(0xFF0D9488),
-            tokens: tokens,
-            onTap: () => widget.onNavigateToTab(1),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _QuickLinkCard(
-            title: 'Directory',
-            subtitle: 'Colleagues',
-            icon: Icons.people_outline_rounded,
-            iconColor: tokens.projectAccent,
-            tokens: tokens,
-            onTap: () => widget.onNavigateToTab(2),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPinnedSection(PcTokens tokens) {
+  Widget _buildPinnedUrgentSection({
+    required PcTokens tokens,
+    required List<NoticeModel> notices,
+    required NoticeUserState userState,
+    required Color primaryColor,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(Icons.push_pin_rounded, color: tokens.warningAccent, size: 18),
-            const SizedBox(width: 6),
+            Icon(Icons.push_pin_rounded, color: tokens.primary, size: 17),
+            const SizedBox(width: 7),
             Text(
-              'Pinned Notices',
+              'Pinned & Urgent',
               style: TextStyle(
                 color: tokens.textPrimary,
-                fontSize: 15,
+                fontSize: 15.5,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -832,237 +619,615 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
               decoration: BoxDecoration(
-                color: tokens.warningSoft,
-                borderRadius: BorderRadius.circular(6),
+                color: tokens.surfaceSubtle,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: tokens.border),
               ),
               child: Text(
-                '${_pinnedNotices.length}',
+                '${notices.length}',
                 style: TextStyle(
-                  color: tokens.warningAccent,
-                  fontSize: 10,
+                  color: tokens.textSecondary,
+                  fontSize: 11,
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 132,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _pinnedNotices.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (context, index) {
-              final notice = _pinnedNotices[index];
-              return _PinnedNoticeCard(
-                notice: notice,
-                tokens: tokens,
-                onTap: () => _openNoticeDetail(notice),
-              );
-            },
+        const SizedBox(height: 8),
+        for (final notice in notices) ...[
+          NoticeCard(
+            notice: notice,
+            isUnread: userState.isUnread(notice),
+            primaryColor: primaryColor,
+            onTap: () => _openNoticeDetail(notice),
           ),
-        ),
+          const SizedBox(height: 10),
+        ],
       ],
     );
   }
 
-  Widget _buildEmptyFeedState(PcTokens tokens) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+  Widget _buildMentionsSection(PcTokens tokens) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Container(
-              width: 68,
-              height: 68,
-              decoration: BoxDecoration(
-                color: tokens.primarySoft,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.task_alt_rounded,
-                color: tokens.primary,
-                size: 34,
-              ),
+            Icon(
+              Icons.alternate_email_rounded,
+              color: tokens.textSecondary,
+              size: 18,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(width: 7),
             Text(
-              'All Caught Up!',
+              'Mentions',
               style: TextStyle(
                 color: tokens.textPrimary,
-                fontSize: 18,
+                fontSize: 15.5,
                 fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'There are no active notices for your audience right now.\nPull down to refresh.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: tokens.textMuted,
-                fontSize: 13,
-                height: 1.45,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickLinkCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final Color iconColor;
-  final PcTokens tokens;
-  final VoidCallback onTap;
-
-  const _QuickLinkCard({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.iconColor,
-    required this.tokens,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 8),
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: tokens.border),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.02),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          children: [
-            CircleAvatar(
-              radius: 17,
-              backgroundColor: iconColor.withValues(alpha: 0.12),
-              child: Icon(icon, color: iconColor, size: 17),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: tokens.textPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: tokens.textMuted,
-                fontSize: 10.5,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PinnedNoticeCard extends StatelessWidget {
-  final NoticeModel notice;
-  final PcTokens tokens;
-  final VoidCallback onTap;
-
-  const _PinnedNoticeCard({
-    required this.notice,
-    required this.tokens,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        width: 252,
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: tokens.warningAccent.withValues(alpha: 0.35),
-            width: 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    notice.audienceSummary,
-                    style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                Icon(Icons.push_pin_rounded, color: tokens.warningAccent, size: 14),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              notice.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: tokens.textPrimary,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-                height: 1.25,
               ),
             ),
             const Spacer(),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    notice.authorName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: tokens.textMuted, fontSize: 11),
+            TextButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => MentionsScreen(
+                      firmId: widget.firm.firmId,
+                      uid: widget.uid,
+                      userName: widget.userName,
+                      onOpenChat: widget.onOpenChat,
+                    ),
                   ),
+                );
+              },
+              child: Text(
+                'See all',
+                style: TextStyle(
+                  color: tokens.primary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
                 ),
-                Icon(Icons.chevron_right_rounded, color: tokens.textMuted, size: 16),
-              ],
+              ),
             ),
           ],
         ),
+        const SizedBox(height: 6),
+        if (_unreadMentions.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: tokens.border),
+            ),
+            child: Text(
+              'No unread mentions right now.',
+              style: TextStyle(color: tokens.textMuted, fontSize: 12.5),
+            ),
+          )
+        else
+          Column(
+            children: _unreadMentions.take(3).map((item) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: tokens.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: tokens.border),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () {
+                      DBService.instance.markMentionItemRead(
+                        firmId: widget.firm.firmId,
+                        uid: widget.uid,
+                        messageId: item.messageId,
+                      );
+                      final convId = item.conversationId;
+                      final kind = (convId == widget.firm.firmId ||
+                              convId == 'general')
+                          ? 'general'
+                          : (convId == 'all_staff' ? 'allStaff' : 'department');
+                      _openConversationChannel(
+                        conversationId: convId,
+                        title: convId == 'all_staff'
+                            ? '#all-staff'
+                            : (kind == 'general'
+                                ? widget.firm.name
+                                : 'Channel'),
+                        kind: kind,
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: tokens.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${item.senderName} mentioned you',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: tokens.textPrimary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  item.snippet,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: tokens.textSecondary,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: tokens.textMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAwaitingPollsSection(PcTokens tokens) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.poll_outlined, color: tokens.textSecondary, size: 18),
+            const SizedBox(width: 7),
+            Text(
+              'Polls awaiting your vote',
+              style: TextStyle(
+                color: tokens.textPrimary,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (_awaitingPolls.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: tokens.primarySoft,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${_awaitingPolls.length}',
+                  style: TextStyle(
+                    color: tokens.textPrimary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_isLoadingPolls)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: tokens.border),
+            ),
+            child: Text(
+              'Checking open polls...',
+              style: TextStyle(color: tokens.textMuted, fontSize: 12.5),
+            ),
+          )
+        else if (_awaitingPolls.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: tokens.border),
+            ),
+            child: Text(
+              'No open polls awaiting your vote.',
+              style: TextStyle(color: tokens.textMuted, fontSize: 12.5),
+            ),
+          )
+        else
+          Column(
+            children: _awaitingPolls.map((item) {
+              final isVoting = _votingPollIds.contains(item.messageId);
+              return Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: tokens.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            item.channelTitle,
+                            style: TextStyle(
+                              color: tokens.textSecondary,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => _openConversationChannel(
+                            conversationId: item.conversationId,
+                            title: item.channelTitle,
+                            kind: item.channelKind,
+                            departmentId: item.departmentId,
+                          ),
+                          child: Text(
+                            'Open chat',
+                            style: TextStyle(
+                              color: tokens.primary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      item.poll.question,
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: item.poll.options.map((opt) {
+                        return ActionChip(
+                          backgroundColor: tokens.surfaceSubtle,
+                          side: BorderSide(color: tokens.border),
+                          label: Text(
+                            opt.text,
+                            style: TextStyle(
+                              color: tokens.textPrimary,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          onPressed: isVoting
+                              ? null
+                              : () => _castQuickVote(item, opt.id),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+      ],
+    );
+  }
+
+  bool _isFirstWeekEligible() {
+    final membership = _myMembership;
+    if (membership == null) return false;
+    return DateTime.now().difference(membership.joinedAt).inDays <= 7;
+  }
+
+  Set<String> _effectiveFirstWeekDone({
+    required NoticeUserState userState,
+    required int unreadCount,
+  }) {
+    final done = <String>{
+      ...userState.firstWeekDone,
+      ..._optimisticFirstWeekDone,
+    };
+    if (unreadCount == 0) {
+      done.add('notices');
+    }
+    return done;
+  }
+
+  bool _shouldShowFirstWeekChecklist({
+    required NoticeUserState userState,
+    required int unreadCount,
+  }) {
+    if (!_isFirstWeekEligible()) return false;
+    if (userState.firstWeekDismissed || _optimisticFirstWeekDismissed) {
+      return false;
+    }
+    final done = _effectiveFirstWeekDone(
+      userState: userState,
+      unreadCount: unreadCount,
+    );
+    return done.length < 4;
+  }
+
+  void _completeFirstWeekStep(String stepKey) {
+    if (mounted) {
+      setState(() => _optimisticFirstWeekDone.add(stepKey));
+    }
+    if (widget.onFirstWeekStepDone != null) {
+      widget.onFirstWeekStepDone!(stepKey);
+      return;
+    }
+    NoticesService.instance.markFirstWeekStepDone(
+      firmId: widget.firm.firmId,
+      uid: widget.uid,
+      stepKey: stepKey,
+    );
+  }
+
+  void _dismissFirstWeekChecklist() {
+    if (mounted) {
+      setState(() => _optimisticFirstWeekDismissed = true);
+    }
+    if (widget.onDismissFirstWeek != null) {
+      widget.onDismissFirstWeek!();
+      return;
+    }
+    NoticesService.instance.dismissFirstWeekChecklist(
+      firmId: widget.firm.firmId,
+      uid: widget.uid,
+    );
+  }
+
+  Widget _buildFirstWeekChecklist({
+    required PcTokens tokens,
+    required NoticeUserState userState,
+    required int unreadCount,
+  }) {
+    final done = _effectiveFirstWeekDone(
+      userState: userState,
+      unreadCount: unreadCount,
+    );
+
+    final steps = <({
+      String key,
+      String title,
+      String subtitle,
+      IconData icon,
+      VoidCallback onTap,
+    })>[
+      (
+        key: 'notices',
+        title: 'Review unread notices',
+        subtitle: unreadCount == 0
+            ? 'All current notices reviewed'
+            : '$unreadCount unread ${unreadCount == 1 ? 'notice' : 'notices'} waiting',
+        icon: Icons.mark_email_read_outlined,
+        onTap: () {
+          _completeFirstWeekStep('notices');
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => NoticesPage(
+                firm: widget.firm,
+                uid: widget.uid,
+                userName: widget.userName,
+                userRole: _myMembership?.role.name ?? 'employee',
+                departmentId: _myMembership?.departmentId,
+                isAdminOrLead: _myMembership?.isAdmin == true ||
+                    _myMembership?.isLead == true,
+              ),
+            ),
+          );
+        },
+      ),
+      (
+        key: 'directory',
+        title: 'Browse Staff Directory',
+        subtitle: 'Find teammates and departments',
+        icon: Icons.people_outline_rounded,
+        onTap: () {
+          _completeFirstWeekStep('directory');
+          widget.onNavigateToTab(2);
+        },
+      ),
+      (
+        key: 'chat',
+        title: 'Say hello in team chat',
+        subtitle: 'Open #general conversation',
+        icon: Icons.chat_bubble_outline_rounded,
+        onTap: () {
+          _completeFirstWeekStep('chat');
+          _openConversationChannel(
+            conversationId: widget.firm.firmId,
+            title: '#general',
+            kind: 'general',
+          );
+        },
+      ),
+      (
+        key: 'profile',
+        title: 'Check your profile',
+        subtitle: 'Verify your role, department & photo',
+        icon: Icons.person_outline_rounded,
+        onTap: () {
+          _completeFirstWeekStep('profile');
+          widget.onNavigateToTab(3);
+        },
+      ),
+    ];
+
+    final completedCount = steps.where((s) => done.contains(s.key)).length;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tokens.primaryBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: tokens.primarySoft,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
+                  Icons.rocket_launch_outlined,
+                  size: 16,
+                  color: tokens.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'First Week Checklist',
+                      style: TextStyle(
+                        color: tokens.textPrimary,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '$completedCount of ${steps.length} completed',
+                      style: TextStyle(
+                        color: tokens.textMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: _dismissFirstWeekChecklist,
+                style: TextButton.styleFrom(
+                  foregroundColor: tokens.textMuted,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 32),
+                ),
+                child: const Text('Dismiss', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...steps.map((step) {
+            final isDone = done.contains(step.key);
+            return InkWell(
+              onTap: step.onTap,
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                child: Row(
+                  children: [
+                    Icon(
+                      isDone
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 19,
+                      color: isDone ? tokens.online : tokens.textMuted,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            step.title,
+                            style: TextStyle(
+                              color: isDone
+                                  ? tokens.textMuted
+                                  : tokens.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight:
+                                  isDone ? FontWeight.w500 : FontWeight.w600,
+                              decoration: isDone
+                                  ? TextDecoration.lineThrough
+                                  : TextDecoration.none,
+                            ),
+                          ),
+                          Text(
+                            step.subtitle,
+                            style: TextStyle(
+                              color: tokens.textMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      step.icon,
+                      size: 16,
+                      color: isDone ? tokens.textMuted : tokens.primary,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
       ),
     );
   }

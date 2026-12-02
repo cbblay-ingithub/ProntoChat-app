@@ -5,6 +5,98 @@ import '../models/notice_model.dart';
 import '../models/notice_index_model.dart';
 import '../models/media_ref.dart';
 
+/// Snapshot emitted by the single live Notices feed listener.
+class NoticeFeedSnapshot {
+  final List<NoticeModel> notices;
+  final bool isFromCache;
+  final bool hasRawMore;
+  final DateTime updatedAt;
+
+  const NoticeFeedSnapshot({
+    required this.notices,
+    required this.isFromCache,
+    required this.hasRawMore,
+    required this.updatedAt,
+  });
+}
+
+/// Consolidated per-user read & acknowledgement state stored in one doc:
+/// `Firms/{firmId}/noticeState/{uid}`.
+class NoticeUserState {
+  final DateTime? lastSeenAt;
+  final Set<String> readNoticeIds;
+  final Map<String, int> ackedVersions;
+  final Set<String> firstWeekDone;
+  final bool firstWeekDismissed;
+
+  const NoticeUserState({
+    this.lastSeenAt,
+    this.readNoticeIds = const {},
+    this.ackedVersions = const {},
+    this.firstWeekDone = const {},
+    this.firstWeekDismissed = false,
+  });
+
+  static const NoticeUserState empty = NoticeUserState();
+
+  bool isUnread(NoticeModel notice) {
+    if (readNoticeIds.contains(notice.id)) return false;
+    if (lastSeenAt != null && !notice.createdAt.isAfter(lastSeenAt!)) {
+      return false;
+    }
+    return true;
+  }
+
+  bool isAcknowledged(NoticeModel notice) {
+    final ackedVersion = ackedVersions[notice.id];
+    if (ackedVersion == null) return false;
+    return ackedVersion >= notice.version;
+  }
+
+  factory NoticeUserState.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    if (!doc.exists) return NoticeUserState.empty;
+    final data = doc.data() ?? {};
+
+    DateTime? parseDate(dynamic val) {
+      if (val is Timestamp) return val.toDate();
+      if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
+      if (val is String) return DateTime.tryParse(val);
+      return null;
+    }
+
+    final rawReadIds = (data['readIds'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+
+    final Map<String, int> ackMap = {};
+    final rawAcked = data['ackedVersions'];
+    if (rawAcked is Map) {
+      for (final entry in rawAcked.entries) {
+        final v = (entry.value as num?)?.toInt();
+        if (v != null) {
+          ackMap[entry.key.toString()] = v;
+        }
+      }
+    }
+
+    final rawFirstWeekDone = (data['firstWeekDone'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+
+    return NoticeUserState(
+      lastSeenAt: parseDate(data['lastSeenAt']),
+      readNoticeIds: rawReadIds,
+      ackedVersions: ackMap,
+      firstWeekDone: rawFirstWeekDone,
+      firstWeekDismissed: data['firstWeekDismissed'] == true,
+    );
+  }
+}
+
 /// Centralized service handling all data operations for the Notices feature.
 /// Strictly conforms to Free (Spark) Tier requirements, cache-first patterns,
 /// and metadata-only admin oversight.
@@ -44,18 +136,26 @@ class NoticesService {
     required String authorId,
     required String authorName,
     required String authorLabel,
+    String authorDepartment = '',
     bool pinned = false,
+    bool? requiresAck,
+    int? audienceCount,
     DateTime? expiresAt,
   }) async {
     final noticeRef = _noticesCol(firmId).doc();
     final indexRef = _noticeIndexCol(firmId).doc(noticeRef.id);
     final now = FieldValue.serverTimestamp();
+    final effectiveRequiresAck = requiresAck ?? (type == NoticeType.policy);
 
     final batch = _db.batch();
 
     // 1. Notice Document (full content)
     final noticeData = <String, dynamic>{
       'type': type.value,
+      'priority': NoticePriorityExtension.fromFields(
+        type: type,
+        requiresAck: effectiveRequiresAck,
+      ).value,
       'title': title.trim(),
       'body': body.trim(),
       'media': media.take(4).map((m) => m.toMap()).toList(),
@@ -65,7 +165,12 @@ class NoticesService {
       'authorId': authorId,
       'authorName': authorName,
       'authorLabel': authorLabel,
+      if (authorDepartment.isNotEmpty) 'authorDepartment': authorDepartment,
       'pinned': pinned,
+      'requiresAck': effectiveRequiresAck,
+      'ackCount': 0,
+      if (audienceCount != null) 'audienceCount': audienceCount,
+      'reactions': <String, String>{},
       if (expiresAt != null) 'expiresAt': Timestamp.fromDate(expiresAt),
       'version': 1,
       'status': 'published',
@@ -82,6 +187,7 @@ class NoticesService {
       'audienceNames': audienceNames.take(50).toList(),
       'createdAt': now,
       if (expiresAt != null) 'expiresAt': Timestamp.fromDate(expiresAt),
+      if (audienceCount != null) 'audienceCount': audienceCount,
       'status': 'published',
       'version': 1,
     };
@@ -168,10 +274,253 @@ class NoticesService {
     _lastFeedFetchTime = null;
   }
 
+  /// Builds the Firestore `arrayContainsAny` key set for an employee (<= 30).
+  /// Supports both `'all'` and legacy `'firm'` company-wide markers.
+  static List<String> audienceKeysForUser({
+    required String uid,
+    String? departmentId,
+  }) {
+    final keys = <String>['all', 'firm'];
+    if (departmentId != null && departmentId.isNotEmpty) {
+      keys.add('dept:$departmentId');
+    }
+    if (uid.isNotEmpty) {
+      keys.add('user:$uid');
+    }
+    return keys.take(30).toList();
+  }
+
+  /// Builds strict legacy-compatible audience keys (`'firm'` and optional `'dept:<id>'`)
+  /// used only as a fallback when deployed security rules have not yet been updated
+  /// to accept `'all'` / `'user:<uid>'`.
+  static List<String> legacyAudienceKeysForUser({String? departmentId}) {
+    final keys = <String>['firm'];
+    if (departmentId != null && departmentId.isNotEmpty) {
+      keys.add('dept:$departmentId');
+    }
+    return keys;
+  }
+
+  NoticeFeedSnapshot _mapNoticeFeedSnapshot(
+    QuerySnapshot<Map<String, dynamic>> snapshot, {
+    required String uid,
+    String? departmentId,
+    required bool isAdminOrLead,
+    required int limit,
+  }) {
+    final filtered = snapshot.docs
+        .map((d) => NoticeModel.fromFirestore(d))
+        .where((n) => n.isVisibleTo(
+              uid: uid,
+              departmentId: departmentId,
+              isAdminOrLead: isAdminOrLead,
+            ))
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    _cachedFeed = filtered;
+    _lastFeedFetchTime = DateTime.now();
+
+    return NoticeFeedSnapshot(
+      notices: filtered,
+      isFromCache: snapshot.metadata.isFromCache,
+      hasRawMore: snapshot.docs.length >= limit,
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  /// Single live listener for the employee's audience-scoped notices list.
+  /// Reports cache state via [NoticeFeedSnapshot.isFromCache] and automatically
+  /// falls back to non-indexed / legacy-rule-compatible queries if a composite
+  /// index is missing/building or deployed rules do not yet include `'all'`/`'user:'`.
+  Stream<NoticeFeedSnapshot> streamAudienceNotices({
+    required String firmId,
+    required String uid,
+    String? departmentId,
+    int limit = 10,
+    bool isAdminOrLead = false,
+  }) {
+    late final StreamController<NoticeFeedSnapshot> controller;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? activeSub;
+
+    void attachQuery(
+      Query<Map<String, dynamic>> query, {
+      required int rawLimit,
+      required void Function(Object error, StackTrace st) onQueryError,
+    }) {
+      activeSub?.cancel();
+      activeSub = query.snapshots(includeMetadataChanges: true).listen(
+        (snapshot) {
+          if (controller.isClosed) return;
+          controller.add(
+            _mapNoticeFeedSnapshot(
+              snapshot,
+              uid: uid,
+              departmentId: departmentId,
+              isAdminOrLead: isAdminOrLead,
+              limit: rawLimit,
+            ),
+          );
+        },
+        onError: onQueryError,
+      );
+    }
+
+    Query<Map<String, dynamic>> buildEmployeeQuery(
+      List<String> keys, {
+      required bool withOrderBy,
+      required int rawLimit,
+    }) {
+      Query<Map<String, dynamic>> q = _noticesCol(firmId)
+          .where('status', isEqualTo: 'published')
+          .where('audienceKeys', arrayContainsAny: keys);
+      if (withOrderBy) {
+        q = q.orderBy('createdAt', descending: true);
+      }
+      return q.limit(rawLimit);
+    }
+
+    controller = StreamController<NoticeFeedSnapshot>(
+      onListen: () {
+        final primaryKeys = audienceKeysForUser(
+          uid: uid,
+          departmentId: departmentId,
+        );
+        final legacyKeys = legacyAudienceKeysForUser(
+          departmentId: departmentId,
+        );
+
+        void attachLegacyFallback() {
+          attachQuery(
+            buildEmployeeQuery(
+              legacyKeys,
+              withOrderBy: false,
+              rawLimit: limit * 3,
+            ),
+            rawLimit: limit * 3,
+            onQueryError: (err, st) {
+              if (!controller.isClosed) {
+                controller.addError(err, st);
+              }
+            },
+          );
+        }
+
+        void attachNoOrderFallback() {
+          attachQuery(
+            buildEmployeeQuery(
+              primaryKeys,
+              withOrderBy: false,
+              rawLimit: limit * 3,
+            ),
+            rawLimit: limit * 3,
+            onQueryError: (err, st) {
+              final lower = err.toString().toLowerCase();
+              if (lower.contains('permission-denied') ||
+                  lower.contains('permission_denied')) {
+                debugPrint(
+                  '[NoticesService] Falling back to legacy audienceKeys due to permission-denied: $err',
+                );
+                attachLegacyFallback();
+              } else if (!controller.isClosed) {
+                controller.addError(err, st);
+              }
+            },
+          );
+        }
+
+        if (isAdminOrLead) {
+          final adminQuery = _noticesCol(firmId)
+              .orderBy('createdAt', descending: true)
+              .limit(limit * 2);
+          attachQuery(
+            adminQuery,
+            rawLimit: limit * 2,
+            onQueryError: (err, st) {
+              final lower = err.toString().toLowerCase();
+              if (lower.contains('permission-denied') ||
+                  lower.contains('permission_denied')) {
+                debugPrint(
+                  '[NoticesService] Admin/Lead stream permission-denied (rules likely undeployed), trying legacy audienceKeys: $err',
+                );
+                attachLegacyFallback();
+              } else if (!controller.isClosed) {
+                controller.addError(err, st);
+              }
+            },
+          );
+          return;
+        }
+
+        attachQuery(
+          buildEmployeeQuery(
+            primaryKeys,
+            withOrderBy: true,
+            rawLimit: limit,
+          ),
+          rawLimit: limit,
+          onQueryError: (err, st) {
+            final lower = err.toString().toLowerCase();
+            if (lower.contains('failed-precondition') ||
+                lower.contains('requires an index')) {
+              debugPrint(
+                '[NoticesService] Primary notice stream index unavailable, using client-sort fallback: $err',
+              );
+              attachNoOrderFallback();
+            } else if (lower.contains('permission-denied') ||
+                lower.contains('permission_denied')) {
+              debugPrint(
+                '[NoticesService] Primary notice stream permission-denied, trying legacy audienceKeys: $err',
+              );
+              attachLegacyFallback();
+            } else if (!controller.isClosed) {
+              controller.addError(err, st);
+            }
+          },
+        );
+      },
+      onCancel: () async {
+        await activeSub?.cancel();
+        activeSub = null;
+      },
+    );
+
+    return controller.stream;
+  }
+
+  /// Safely loads a single notice for direct/deep-link opening.
+  /// Returns `null` without leaking metadata if missing, outside audience,
+  /// retracted, expired, or blocked by security rules.
+  Future<NoticeModel?> fetchNoticeForViewer({
+    required String firmId,
+    required String noticeId,
+    required String uid,
+    String? departmentId,
+    bool isAdminOrLead = false,
+  }) async {
+    if (firmId.isEmpty || noticeId.isEmpty) return null;
+    try {
+      final doc = await _noticesCol(firmId).doc(noticeId).get();
+      if (!doc.exists) return null;
+      final notice = NoticeModel.fromFirestore(doc);
+      if (!notice.isVisibleTo(
+        uid: uid,
+        departmentId: departmentId,
+        isAdminOrLead: isAdminOrLead,
+      )) {
+        return null;
+      }
+      return notice;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ── 4. Feed Queries (Cache-first with pull-to-refresh & pagination) ──────────
   Future<List<NoticeModel>> fetchFeedNotices({
     required String firmId,
     String? userDepartmentId,
+    String uid = '',
     int limit = 10,
     DocumentSnapshot? startAfterDoc,
     bool forceRefresh = false,
@@ -184,10 +533,10 @@ class NoticesService {
       }
     }
 
-    final audienceFilter = <String>['firm'];
-    if (userDepartmentId != null && userDepartmentId.isNotEmpty) {
-      audienceFilter.add('dept:$userDepartmentId');
-    }
+    final audienceFilter = audienceKeysForUser(
+      uid: uid,
+      departmentId: userDepartmentId,
+    );
 
     Query<Map<String, dynamic>> query = _noticesCol(firmId)
         .where('status', isEqualTo: 'published')
@@ -237,11 +586,12 @@ class NoticesService {
   Future<List<NoticeModel>> fetchPinnedNotices({
     required String firmId,
     String? userDepartmentId,
+    String uid = '',
   }) async {
-    final audienceFilter = <String>['firm'];
-    if (userDepartmentId != null && userDepartmentId.isNotEmpty) {
-      audienceFilter.add('dept:$userDepartmentId');
-    }
+    final audienceFilter = audienceKeysForUser(
+      uid: uid,
+      departmentId: userDepartmentId,
+    );
 
     try {
       QuerySnapshot<Map<String, dynamic>> snapshot;
@@ -279,11 +629,12 @@ class NoticesService {
   Stream<NoticeModel?> streamLatestUrgentNotice({
     required String firmId,
     String? userDepartmentId,
+    String uid = '',
   }) {
-    final audienceFilter = <String>['firm'];
-    if (userDepartmentId != null && userDepartmentId.isNotEmpty) {
-      audienceFilter.add('dept:$userDepartmentId');
-    }
+    final audienceFilter = audienceKeysForUser(
+      uid: uid,
+      departmentId: userDepartmentId,
+    );
 
     return _noticesCol(firmId)
         .where('status', isEqualTo: 'published')
@@ -305,7 +656,7 @@ class NoticesService {
     required List<String> audienceKeys,
   }) async {
     try {
-      if (audienceKeys.contains('firm')) {
+      if (audienceKeys.contains('all') || audienceKeys.contains('firm')) {
         final agg = await _db
             .collection('Firms')
             .doc(firmId)
@@ -329,6 +680,8 @@ class NoticesService {
               .count()
               .get();
           total += agg.count ?? 0;
+        } else if (key.startsWith('user:')) {
+          total += 1;
         }
       }
       return total;
@@ -372,13 +725,24 @@ class NoticesService {
     required String emoji,
     String? currentEmoji,
   }) async {
-    final docRef = _noticesCol(firmId).doc(noticeId).collection('reactions').doc(uid);
+    final noticeDocRef = _noticesCol(firmId).doc(noticeId);
+    final isRemoving = currentEmoji == emoji;
 
-    if (currentEmoji == emoji) {
-      // Tapping same emoji removes it
+    // Preferred path: compact map `reactions.<uid>` on the notice document.
+    try {
+      await noticeDocRef.update({
+        'reactions.$uid': isRemoving ? FieldValue.delete() : emoji,
+      });
+      return;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+    }
+
+    // Legacy fallback before updated Firestore rules are deployed.
+    final docRef = noticeDocRef.collection('reactions').doc(uid);
+    if (isRemoving) {
       await docRef.delete();
     } else {
-      // Set or switch emoji
       await docRef.set({
         'emoji': emoji,
         'at': FieldValue.serverTimestamp(),
@@ -386,7 +750,42 @@ class NoticesService {
     }
   }
 
-  // ── 8. Policy Acknowledgements Subcollection ────────────────────────────────
+  // ── 8. Policy / Notice Acknowledgements ─────────────────────────────────────
+  Future<void> acknowledgeNotice({
+    required String firmId,
+    required NoticeModel notice,
+    required String uid,
+    required String userName,
+  }) async {
+    // 1. Always record in single per-user noticeState document (1 write, 0 reads).
+    await _noticeStateCol(firmId).doc(uid).set({
+      'ackedVersions.${notice.id}': notice.version,
+      'readIds': FieldValue.arrayUnion([notice.id]),
+    }, SetOptions(merge: true));
+
+    // 2. Increment compact ackCount on notice doc (best-effort if pre-rules).
+    try {
+      await _noticesCol(firmId).doc(notice.id).update({
+        'ackCount': FieldValue.increment(1),
+      });
+    } catch (_) {}
+
+    // 3. Preserve legacy policy ack subcollection record when applicable.
+    if (notice.isPolicy) {
+      try {
+        await _noticesCol(firmId)
+            .doc(notice.id)
+            .collection('acks')
+            .doc(uid)
+            .set({
+          'version': notice.version,
+          'userName': userName,
+          'at': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+    }
+  }
+
   Future<int> getAckCount(String firmId, String noticeId, int version) async {
     try {
       final agg = await _noticesCol(firmId)
@@ -472,7 +871,28 @@ class NoticesService {
     }
   }
 
-  // ── 10. NoticeState & Unread Dot ───────────────────────────────────────────
+  // ── 10. NoticeState (Read & Ack State in Single Per-User Doc) ──────────────
+  Stream<NoticeUserState> streamNoticeUserState(String firmId, String uid) {
+    return _noticeStateCol(firmId)
+        .doc(uid)
+        .snapshots()
+        .map(NoticeUserState.fromFirestore);
+  }
+
+  Future<void> markNoticeRead(
+    String firmId,
+    String uid,
+    String noticeId,
+  ) async {
+    try {
+      await _noticeStateCol(firmId).doc(uid).set({
+        'readIds': FieldValue.arrayUnion([noticeId]),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('[NoticesService] Error marking notice read: $e');
+    }
+  }
+
   Stream<DateTime?> streamLastSeenAt(String firmId, String uid) {
     return _noticeStateCol(firmId).doc(uid).snapshots().map((doc) {
       if (!doc.exists) return null;
@@ -498,6 +918,37 @@ class NoticesService {
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('[NoticesService] Error updating noticeState: $e');
+    }
+  }
+
+  /// Marks a First Week onboarding checklist step complete on `noticeState/{uid}`.
+  /// Rides on the already-open single-doc listener (0 extra reads).
+  Future<void> markFirstWeekStepDone({
+    required String firmId,
+    required String uid,
+    required String stepKey,
+  }) async {
+    if (stepKey.isEmpty) return;
+    try {
+      await _noticeStateCol(firmId).doc(uid).set({
+        'firstWeekDone': FieldValue.arrayUnion([stepKey]),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('[NoticesService] Error marking first-week step: $e');
+    }
+  }
+
+  /// Dismisses the First Week onboarding checklist on `noticeState/{uid}`.
+  Future<void> dismissFirstWeekChecklist({
+    required String firmId,
+    required String uid,
+  }) async {
+    try {
+      await _noticeStateCol(firmId).doc(uid).set({
+        'firstWeekDismissed': true,
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('[NoticesService] Error dismissing first-week checklist: $e');
     }
   }
 

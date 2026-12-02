@@ -88,6 +88,7 @@ class ChatMessage {
   final List<String> searchTokens;
   final PollModel? poll;
   final MediaRef? media;
+  final Map<String, String> reactions;
 
   ChatMessage({
     required this.messageId,
@@ -106,6 +107,7 @@ class ChatMessage {
     this.searchTokens = const [],
     this.poll,
     this.media,
+    this.reactions = const {},
   });
 
   /// Factory constructor to parse Firestore document into ChatMessage
@@ -160,6 +162,22 @@ class ChatMessage {
       parsedMedia = MediaRef.fromMap(Map<String, dynamic>.from(map['media'] as Map));
     }
 
+    Map<String, String> parsedReactions = const {};
+    final dynamic rawReactions = map['reactions'];
+    if (rawReactions is Map && rawReactions.isNotEmpty) {
+      final clean = <String, String>{};
+      rawReactions.forEach((k, v) {
+        final key = k?.toString() ?? '';
+        final val = v?.toString() ?? '';
+        if (key.isNotEmpty && val.isNotEmpty) {
+          clean[key] = val;
+        }
+      });
+      if (clean.isNotEmpty) {
+        parsedReactions = clean;
+      }
+    }
+
     // Handles both text and content fields for full backward compatibility
     final rawText = (map['text'] ?? map['content'] ?? '') as String;
 
@@ -178,6 +196,7 @@ class ChatMessage {
       searchTokens: parsedSearchTokens,
       poll: parsedPoll,
       media: parsedMedia,
+      reactions: parsedReactions,
     );
   }
 
@@ -225,6 +244,10 @@ class ChatMessage {
       map['editedAt'] = Timestamp.fromDate(editedAt!);
     }
 
+    if (reactions.isNotEmpty) {
+      map['reactions'] = reactions;
+    }
+
     return map;
   }
 
@@ -245,6 +268,7 @@ class ChatMessage {
     List<String>? searchTokens,
     PollModel? poll,
     MediaRef? media,
+    Map<String, String>? reactions,
   }) {
     return ChatMessage(
       messageId: messageId ?? this.messageId,
@@ -263,6 +287,7 @@ class ChatMessage {
       searchTokens: searchTokens ?? this.searchTokens,
       poll: poll ?? this.poll,
       media: media ?? this.media,
+      reactions: reactions ?? this.reactions,
     );
   }
 }

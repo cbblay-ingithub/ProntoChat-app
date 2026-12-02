@@ -1,6 +1,55 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'media_ref.dart';
 
+/// Subtle priority level displayed on notice cards and feeds.
+enum NoticePriority {
+  urgent,
+  important,
+  info,
+}
+
+extension NoticePriorityExtension on NoticePriority {
+  String get value {
+    switch (this) {
+      case NoticePriority.urgent:
+        return 'urgent';
+      case NoticePriority.important:
+        return 'important';
+      case NoticePriority.info:
+        return 'info';
+    }
+  }
+
+  String get label {
+    switch (this) {
+      case NoticePriority.urgent:
+        return 'Urgent';
+      case NoticePriority.important:
+        return 'Important';
+      case NoticePriority.info:
+        return 'Info';
+    }
+  }
+
+  static NoticePriority fromFields({
+    String? rawPriority,
+    required NoticeType type,
+    bool requiresAck = false,
+  }) {
+    switch (rawPriority?.toLowerCase()) {
+      case 'urgent':
+        return NoticePriority.urgent;
+      case 'important':
+        return NoticePriority.important;
+      case 'info':
+        return NoticePriority.info;
+    }
+    if (type == NoticeType.urgent) return NoticePriority.urgent;
+    if (type == NoticeType.policy || requiresAck) return NoticePriority.important;
+    return NoticePriority.info;
+  }
+}
+
 /// Notice type discriminator
 enum NoticeType {
   announcement,
@@ -57,7 +106,13 @@ class NoticeModel {
   final String authorId;
   final String authorName;
   final String authorLabel;
+  final String authorDepartment;
   final bool pinned;
+  final bool requiresAck;
+  final int ackCount;
+  final int? audienceCount;
+  final Map<String, String> reactions;
+  final NoticePriority priority;
   final DateTime? expiresAt;
   final int version;
   final String status; // 'published' | 'retracted'
@@ -78,7 +133,13 @@ class NoticeModel {
     required this.authorId,
     required this.authorName,
     required this.authorLabel,
+    this.authorDepartment = '',
     this.pinned = false,
+    bool? requiresAck,
+    this.ackCount = 0,
+    this.audienceCount,
+    this.reactions = const {},
+    NoticePriority? priority,
     this.expiresAt,
     this.version = 1,
     this.status = 'published',
@@ -86,7 +147,13 @@ class NoticeModel {
     this.editedAt,
     this.retractedAt,
     this.retractedBy,
-  });
+  })  : requiresAck = requiresAck ?? (type == NoticeType.policy),
+        priority = priority ??
+            (type == NoticeType.urgent
+                ? NoticePriority.urgent
+                : ((requiresAck ?? (type == NoticeType.policy))
+                    ? NoticePriority.important
+                    : NoticePriority.info));
 
   bool get isAnnouncement => type == NoticeType.announcement;
   bool get isUrgent => type == NoticeType.urgent;
@@ -95,16 +162,74 @@ class NoticeModel {
   bool get isRetracted => status == 'retracted';
   bool get isEdited => editedAt != null;
   bool get isExpired => expiresAt != null && DateTime.now().isAfter(expiresAt!);
+  int get attachmentCount => media.length + videoLinks.length;
+  bool get hasAttachments => attachmentCount > 0;
+
+  bool get isCompanyWide =>
+      audienceKeys.contains('all') || audienceKeys.contains('firm');
+
+  /// Checks whether [uid] (with optional [departmentId]) belongs to this
+  /// notice's audience. Used for defense-in-depth filtering & deep-link guards.
+  bool isVisibleTo({
+    required String uid,
+    String? departmentId,
+    bool isAdminOrLead = false,
+  }) {
+    if (!isPublished || isExpired) return false;
+    if (isAdminOrLead || authorId == uid) return true;
+    if (isCompanyWide) return true;
+    if (uid.isNotEmpty && audienceKeys.contains('user:$uid')) return true;
+    if (departmentId != null &&
+        departmentId.isNotEmpty &&
+        audienceKeys.contains('dept:$departmentId')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Counts grouped by emoji for compact display without subcollection reads.
+  Map<String, int> reactionCountsFor(List<String> allowedEmojis) {
+    final counts = {for (final e in allowedEmojis) e: 0};
+    for (final emoji in reactions.values) {
+      if (counts.containsKey(emoji)) {
+        counts[emoji] = counts[emoji]! + 1;
+      }
+    }
+    return counts;
+  }
+
+  String? userReactionFor(String uid) => reactions[uid];
+
+  String? get expiryLabel {
+    if (expiresAt == null) return null;
+    final now = DateTime.now();
+    final diff = expiresAt!.difference(now);
+    if (diff.isNegative) return 'Expired';
+    if (diff.inHours < 24 && expiresAt!.day == now.day) {
+      return 'Expires today';
+    }
+    if (diff.inDays < 2) {
+      return 'Expires tomorrow';
+    }
+    if (diff.inDays <= 7) {
+      return 'Expires in ${diff.inDays}d';
+    }
+    return 'Expires ${expiresAt!.day}/${expiresAt!.month}';
+  }
 
   /// Displays recipient summary: 'Everyone' if firm-wide, else snapshot names.
   String get audienceSummary {
-    if (audienceKeys.contains('firm')) {
+    if (isCompanyWide) {
       return 'Everyone';
     }
     if (audienceNames.isNotEmpty) {
       if (audienceNames.length == 1) return audienceNames.first;
       if (audienceNames.length <= 3) return audienceNames.join(', ');
       return '${audienceNames.take(2).join(', ')} +${audienceNames.length - 2} more';
+    }
+    if (audienceKeys.isNotEmpty &&
+        audienceKeys.every((k) => k.startsWith('user:'))) {
+      return 'Direct Notice';
     }
     return 'Selected Departments';
   }
@@ -145,9 +270,25 @@ class NoticeModel {
         .map((e) => e.toString())
         .toList();
 
+    final parsedType = NoticeTypeExtension.fromString(data['type'] as String?);
+    final parsedRequiresAck =
+        data['requiresAck'] as bool? ?? (parsedType == NoticeType.policy);
+
+    final Map<String, String> parsedReactions = {};
+    final rawReactions = data['reactions'];
+    if (rawReactions is Map) {
+      for (final entry in rawReactions.entries) {
+        final k = entry.key.toString();
+        final v = entry.value;
+        if (v is String && v.isNotEmpty) {
+          parsedReactions[k] = v;
+        }
+      }
+    }
+
     return NoticeModel(
       id: id,
-      type: NoticeTypeExtension.fromString(data['type'] as String?),
+      type: parsedType,
       title: data['title'] as String? ?? '',
       body: data['body'] as String? ?? '',
       media: mediaList,
@@ -157,7 +298,17 @@ class NoticeModel {
       authorId: data['authorId'] as String? ?? '',
       authorName: data['authorName'] as String? ?? 'Colleague',
       authorLabel: data['authorLabel'] as String? ?? '',
+      authorDepartment: data['authorDepartment'] as String? ?? '',
       pinned: data['pinned'] as bool? ?? false,
+      requiresAck: parsedRequiresAck,
+      ackCount: (data['ackCount'] as num?)?.toInt() ?? 0,
+      audienceCount: (data['audienceCount'] as num?)?.toInt(),
+      reactions: parsedReactions,
+      priority: NoticePriorityExtension.fromFields(
+        rawPriority: data['priority'] as String?,
+        type: parsedType,
+        requiresAck: parsedRequiresAck,
+      ),
       expiresAt: data['expiresAt'] != null ? parseDate(data['expiresAt']) : null,
       version: (data['version'] as num?)?.toInt() ?? 1,
       status: data['status'] as String? ?? 'published',
@@ -171,6 +322,7 @@ class NoticeModel {
   Map<String, dynamic> toFirestore() {
     return {
       'type': type.value,
+      'priority': priority.value,
       'title': title,
       'body': body,
       'media': media.map((m) => m.toMap()).toList(),
@@ -180,7 +332,12 @@ class NoticeModel {
       'authorId': authorId,
       'authorName': authorName,
       'authorLabel': authorLabel,
+      if (authorDepartment.isNotEmpty) 'authorDepartment': authorDepartment,
       'pinned': pinned,
+      'requiresAck': requiresAck,
+      'ackCount': ackCount,
+      if (audienceCount != null) 'audienceCount': audienceCount,
+      if (reactions.isNotEmpty) 'reactions': reactions,
       if (expiresAt != null) 'expiresAt': Timestamp.fromDate(expiresAt!),
       'version': version,
       'status': status,
@@ -203,7 +360,13 @@ class NoticeModel {
     String? authorId,
     String? authorName,
     String? authorLabel,
+    String? authorDepartment,
     bool? pinned,
+    bool? requiresAck,
+    int? ackCount,
+    int? audienceCount,
+    Map<String, String>? reactions,
+    NoticePriority? priority,
     DateTime? expiresAt,
     int? version,
     String? status,
@@ -224,7 +387,13 @@ class NoticeModel {
       authorId: authorId ?? this.authorId,
       authorName: authorName ?? this.authorName,
       authorLabel: authorLabel ?? this.authorLabel,
+      authorDepartment: authorDepartment ?? this.authorDepartment,
       pinned: pinned ?? this.pinned,
+      requiresAck: requiresAck ?? this.requiresAck,
+      ackCount: ackCount ?? this.ackCount,
+      audienceCount: audienceCount ?? this.audienceCount,
+      reactions: reactions ?? this.reactions,
+      priority: priority ?? this.priority,
       expiresAt: expiresAt ?? this.expiresAt,
       version: version ?? this.version,
       status: status ?? this.status,

@@ -1,9 +1,12 @@
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../models/chat_message.dart';
 import '../../models/chat_polish_models.dart';
+import '../../services/db_service.dart';
 import '../../theme/pc_tokens.dart';
+import '../common/pc_avatar.dart';
 import 'image_bubble.dart';
 import 'poll_bubble_widget.dart';
 
@@ -19,6 +22,7 @@ class MessageBubbleWidget extends StatelessWidget {
   final bool canPin;
   final bool isPinned;
   final ValueChanged<ChatMessage> onReply;
+  final void Function(ChatMessage message, String emoji)? onToggleReaction;
   final void Function(ChatMessage message, Duration duration) onPin;
   final ValueChanged<ChatMessage>? onUnpin;
   final ValueChanged<ChatMessage> onEdit;
@@ -45,6 +49,7 @@ class MessageBubbleWidget extends StatelessWidget {
     required this.canPin,
     this.isPinned = false,
     required this.onReply,
+    this.onToggleReaction,
     required this.onPin,
     this.onUnpin,
     required this.onEdit,
@@ -166,6 +171,10 @@ class MessageBubbleWidget extends StatelessWidget {
     if (message.deleted) return;
     final tokens = context.pcTokens;
 
+    final myReaction = currentUid.isNotEmpty
+        ? message.reactions[currentUid]
+        : null;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: tokens.surface,
@@ -175,6 +184,42 @@ class MessageBubbleWidget extends StatelessWidget {
       builder: (ctx) => SafeArea(
         child: Wrap(
           children: [
+            if (onToggleReaction != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: DBService.allowedChatReactions.map((emoji) {
+                    final selected = myReaction == emoji;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        HapticFeedback.selectionClick();
+                        onToggleReaction!(message, emoji);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? tokens.primarySoft
+                              : tokens.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: selected
+                                ? tokens.primaryBorder
+                                : tokens.border,
+                          ),
+                        ),
+                        child: Text(emoji, style: const TextStyle(fontSize: 18)),
+                      ),
+                    );
+                  }).toList(growable: false),
+                ),
+              ),
             ListTile(
               leading: Icon(Icons.reply_rounded, color: tokens.primary),
               title: Text('Reply', style: TextStyle(color: tokens.textPrimary)),
@@ -335,7 +380,47 @@ class MessageBubbleWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildReadStatusIcon(BuildContext context, Color fgText) {
+  Widget _buildTickReceipt({
+    required bool isDouble,
+    required bool isRead,
+    required Color fgText,
+    required Color accentColor,
+    required PcTokens tokens,
+  }) {
+    if (isRead) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 5),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(
+            color: tokens.surface,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            Icons.done_all_rounded,
+            size: 12.5,
+            color: accentColor,
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(left: 5),
+      child: Icon(
+        isDouble ? Icons.done_all_rounded : Icons.check_rounded,
+        size: 13.5,
+        color: fgText.withValues(alpha: 0.72),
+      ),
+    );
+  }
+
+  Widget _buildReadStatusIcon(
+    BuildContext context,
+    PcTokens tokens,
+    Color fgText,
+    Color accentColor,
+  ) {
     if (!isMine) return const SizedBox.shrink();
 
     if (message.isPending || message.hasPendingWrites) {
@@ -353,75 +438,55 @@ class MessageBubbleWidget extends StatelessWidget {
     }
 
     if (message.isFailed) {
-      return const Padding(
-        padding: EdgeInsets.only(left: 4),
+      return Padding(
+        padding: const EdgeInsets.only(left: 4),
         child: Icon(
           Icons.error_outline_rounded,
           size: 12,
-          color: Color(0xFFFCA5A5),
+          color: Theme.of(context).colorScheme.error,
         ),
       );
     }
 
     if (isDirectChat) {
       if (!showReadReceipts || otherReadPointer == null) {
-        return Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: _StatusCrystal(
-            isFilled: true,
-            isGlow: false,
-            color: fgText.withValues(alpha: 0.65),
-            size: 6.2,
-          ),
+        return _buildTickReceipt(
+          isDouble: false,
+          isRead: false,
+          fgText: fgText,
+          accentColor: accentColor,
+          tokens: tokens,
         );
       }
 
       final isSeen = !otherReadPointer!.lastReadAt.isBefore(message.timestamp);
-      return Padding(
-        padding: const EdgeInsets.only(left: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _StatusCrystal(
-              isFilled: true,
-              isGlow: isSeen,
-              color: isSeen
-                  ? const Color(0xFF7DD3FC)
-                  : fgText.withValues(alpha: 0.7),
-              size: 6.2,
-            ),
-            const SizedBox(width: 3.5),
-            _StatusCrystal(
-              isFilled: isSeen,
-              isGlow: isSeen,
-              color: isSeen
-                  ? const Color(0xFF7DD3FC)
-                  : fgText.withValues(alpha: 0.45),
-              size: 6.2,
-            ),
-          ],
-        ),
+      return _buildTickReceipt(
+        isDouble: true,
+        isRead: isSeen,
+        fgText: fgText,
+        accentColor: accentColor,
+        tokens: tokens,
       );
     }
 
-    if (groupReadPointers == null ||
-        groupReadPointers!.isEmpty ||
-        !showReadReceipts) {
-      return Padding(
-        padding: const EdgeInsets.only(left: 6),
-        child: _StatusCrystal(
-          isFilled: true,
-          isGlow: false,
-          color: fgText.withValues(alpha: 0.65),
-          size: 6.2,
-        ),
+    final otherPointers = groupReadPointers?.entries
+            .where((e) => e.key != message.senderId)
+            .toList() ??
+        const [];
+
+    if (!showReadReceipts || otherPointers.isEmpty) {
+      return _buildTickReceipt(
+        isDouble: false,
+        isRead: false,
+        fgText: fgText,
+        accentColor: accentColor,
+        tokens: tokens,
       );
     }
 
-    final seenCount = groupReadPointers!.entries.where((e) {
-      return e.key != message.senderId &&
-          !e.value.lastReadAt.isBefore(message.timestamp);
-    }).length;
+    final seenCount = otherPointers
+        .where((e) => !e.value.lastReadAt.isBefore(message.timestamp))
+        .length;
     final hasAnySeen = seenCount > 0;
 
     return GestureDetector(
@@ -429,31 +494,13 @@ class MessageBubbleWidget extends StatelessWidget {
       child: Tooltip(
         message: hasAnySeen
             ? 'Seen by $seenCount (tap to view)'
-            : 'Sent (tap to view)',
-        child: Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _StatusCrystal(
-                isFilled: true,
-                isGlow: hasAnySeen,
-                color: hasAnySeen
-                    ? const Color(0xFF7DD3FC)
-                    : fgText.withValues(alpha: 0.7),
-                size: 6.2,
-              ),
-              const SizedBox(width: 3.5),
-              _StatusCrystal(
-                isFilled: hasAnySeen,
-                isGlow: hasAnySeen,
-                color: hasAnySeen
-                    ? const Color(0xFF7DD3FC)
-                    : fgText.withValues(alpha: 0.45),
-                size: 6.2,
-              ),
-            ],
-          ),
+            : 'Delivered (tap to view)',
+        child: _buildTickReceipt(
+          isDouble: true,
+          isRead: hasAnySeen,
+          fgText: fgText,
+          accentColor: accentColor,
+          tokens: tokens,
         ),
       ),
     );
@@ -508,7 +555,7 @@ class MessageBubbleWidget extends StatelessWidget {
           text: mentionText,
           style: TextStyle(
             color: isMine
-                ? (isAll ? const Color(0xFFFDE68A) : Colors.white)
+                ? (isAll ? tokens.warningSoft : fgText)
                 : (isAll ? tokens.warningAccent : tokens.primary),
             decoration: isMine ? TextDecoration.underline : null,
             fontWeight: FontWeight.w700,
@@ -531,6 +578,83 @@ class MessageBubbleWidget extends StatelessWidget {
     }
 
     return RichText(text: TextSpan(children: spans));
+  }
+
+  Widget _buildReactionChips(BuildContext context, PcTokens tokens) {
+    final counts = <String, int>{};
+    for (final emoji in message.reactions.values) {
+      if (emoji.isNotEmpty) {
+        counts[emoji] = (counts[emoji] ?? 0) + 1;
+      }
+    }
+    if (counts.isEmpty) return const SizedBox.shrink();
+
+    final entries = counts.entries.toList(growable: false)
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        if (byCount != 0) return byCount;
+        final idxA = DBService.allowedChatReactions.indexOf(a.key);
+        final idxB = DBService.allowedChatReactions.indexOf(b.key);
+        if (idxA != -1 && idxB != -1) return idxA.compareTo(idxB);
+        return a.key.compareTo(b.key);
+      });
+
+    final myEmoji = currentUid.isNotEmpty ? message.reactions[currentUid] : null;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 4,
+        left: isMine ? 0 : 4,
+        right: isMine ? 4 : 0,
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        alignment: isMine ? WrapAlignment.end : WrapAlignment.start,
+        children: entries.map((entry) {
+          final isSelected = myEmoji == entry.key;
+          return Material(
+            color: isSelected ? tokens.primarySoft : tokens.surface,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: onToggleReaction == null
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      onToggleReaction!(message, entry.key);
+                    },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isSelected ? tokens.primaryBorder : tokens.border,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(entry.key, style: const TextStyle(fontSize: 13)),
+                    if (entry.value > 1 || !isSelected) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '${entry.value}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: isSelected ? tokens.primary : tokens.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(growable: false),
+      ),
+    );
   }
 
   Widget _buildQuotedReply(PcTokens tokens, Color fgText) {
@@ -595,40 +719,52 @@ class MessageBubbleWidget extends StatelessWidget {
         currentUid.isNotEmpty &&
         message.mentions.any((m) => m.uid == currentUid || m.uid == 'all');
 
-    final double maxBubbleWidth =
-        math.min(MediaQuery.sizeOf(context).width * 0.76, 620.0);
+    final bool showGroupAvatarSlot = !isDirectChat && !isMine;
+    String? senderAvatarUrl;
+    if (showGroupAvatarSlot && !isConsecutive) {
+      for (final p in participants) {
+        if (p['uid'] == message.senderId) {
+          final url = p['avatarUrl'];
+          if (url != null && url.isNotEmpty) senderAvatarUrl = url;
+          break;
+        }
+      }
+    }
 
-    Widget bubble = Align(
-      alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Column(
-        crossAxisAlignment:
-            isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!isMine && !isConsecutive)
-            Padding(
-              padding: const EdgeInsets.only(left: 10, bottom: 3, top: 6),
-              child: Text(
-                message.senderName.isNotEmpty ? message.senderName : 'Colleague',
-                style: TextStyle(
-                  color: tokens.textSecondary,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
+    final double maxBubbleWidth = math.min(
+      MediaQuery.sizeOf(context).width * (showGroupAvatarSlot ? 0.68 : 0.76),
+      620.0,
+    );
+
+    final Widget bubbleColumn = Column(
+      crossAxisAlignment:
+          isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!isMine && !isConsecutive)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 3, top: 6),
+            child: Text(
+              message.senderName.isNotEmpty ? message.senderName : 'Colleague',
+              style: TextStyle(
+                color: tokens.textSecondary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
               ),
             ),
-          GestureDetector(
-            onTap: isDirectChat ? null : () => _showSeenBySheet(context),
-            onLongPress: () => _showMessageActions(context),
-            onSecondaryTap: () => _showMessageActions(context),
-            child: Container(
-              constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-              margin: EdgeInsets.only(
-                top: isConsecutive ? 2 : 3,
-                bottom: 2,
-                left: isMine ? 48 : 0,
-                right: isMine ? 0 : 48,
-              ),
+          ),
+        GestureDetector(
+          onTap: isDirectChat ? null : () => _showSeenBySheet(context),
+          onLongPress: () => _showMessageActions(context),
+          onSecondaryTap: () => _showMessageActions(context),
+          child: Container(
+            constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+            margin: EdgeInsets.only(
+              top: isConsecutive ? 2 : 3,
+              bottom: 2,
+              left: isMine ? 48 : 0,
+              right: isMine ? 0 : (showGroupAvatarSlot ? 24 : 48),
+            ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
               decoration: BoxDecoration(
                 color: bubbleColor,
@@ -706,7 +842,7 @@ class MessageBubbleWidget extends StatelessWidget {
                             Icons.push_pin_rounded,
                             size: 11,
                             color: isMine
-                                ? const Color(0xFFFDE68A)
+                                ? tokens.warningSoft
                                 : tokens.warningAccent,
                           ),
                           const SizedBox(width: 4),
@@ -714,7 +850,7 @@ class MessageBubbleWidget extends StatelessWidget {
                             'Pinned',
                             style: TextStyle(
                               color: isMine
-                                  ? const Color(0xFFFDE68A)
+                                  ? tokens.warningSoft
                                   : tokens.warningAccent,
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -771,22 +907,59 @@ class MessageBubbleWidget extends StatelessWidget {
                           fontSize: 10,
                         ),
                       ),
-                      _buildReadStatusIcon(context, fgText),
+                      _buildReadStatusIcon(
+                        context,
+                        tokens,
+                        fgText,
+                        effectiveOutgoing,
+                      ),
                     ],
                   ),
                 ],
               ),
             ),
           ),
+          if (!message.deleted && message.reactions.isNotEmpty)
+            _buildReactionChips(context, tokens),
         ],
-      ),
+    );
+
+    final Widget bubble = Align(
+      alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
+      child: showGroupAvatarSlot
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!isConsecutive)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, right: 8),
+                    child: PcAvatar(
+                      legacyUrl: senderAvatarUrl,
+                      name: message.senderName.isNotEmpty
+                          ? message.senderName
+                          : 'Colleague',
+                      radius: 13,
+                      backgroundColor: tokens.primarySoft,
+                      foregroundColor: tokens.primary,
+                    ),
+                  )
+                else
+                  const SizedBox(width: 34),
+                Flexible(child: bubbleColumn),
+              ],
+            )
+          : bubbleColumn,
     );
 
     if (!kIsWeb && !message.deleted) {
       return Dismissible(
         key: Key('reply_${message.messageId}'),
         direction: DismissDirection.startToEnd,
+        dismissThresholds: const {DismissDirection.startToEnd: 0.22},
+        movementDuration: const Duration(milliseconds: 160),
         confirmDismiss: (direction) async {
+          HapticFeedback.selectionClick();
           onReply(message);
           return false;
         },
@@ -800,47 +973,5 @@ class MessageBubbleWidget extends StatelessWidget {
     }
 
     return bubble;
-  }
-}
-
-class _StatusCrystal extends StatelessWidget {
-  final bool isFilled;
-  final bool isGlow;
-  final Color color;
-  final double size;
-
-  const _StatusCrystal({
-    required this.isFilled,
-    required this.isGlow,
-    required this.color,
-    this.size = 6.2,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Transform.rotate(
-      angle: 0.785398,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: isFilled ? color : Colors.transparent,
-          borderRadius: BorderRadius.circular(1.2),
-          border: Border.all(
-            color: isGlow ? Colors.white : color,
-            width: 1.0,
-          ),
-          boxShadow: isGlow
-              ? [
-                  BoxShadow(
-                    color: color.withValues(alpha: 0.8),
-                    blurRadius: 4,
-                    spreadRadius: 0.5,
-                  ),
-                ]
-              : null,
-        ),
-      ),
-    );
   }
 }

@@ -25,6 +25,7 @@ import '../pages/search_page.dart';
 import '../screens/employee/firm_chat_screen.dart';
 import '../screens/employee/pending_approval_screen.dart';
 import '../screens/employee/mentions_screen.dart';
+import '../screens/notices/notice_route_screen.dart';
 import '../screens/admin/admin_shell.dart';
 import '../screens/admin/tabs/dashboard_tab.dart';
 import '../screens/admin/tabs/onboarding_tab.dart';
@@ -212,6 +213,17 @@ final goRouterProvider = Provider<GoRouter>((ref) {
             firmId: firmId,
             uid: uid,
             userName: userName,
+          );
+        },
+      ),
+      GoRoute(
+        path: '/notice/:noticeId',
+        builder: (context, state) {
+          final noticeId = state.pathParameters['noticeId'] ?? '';
+          final firmId = state.uri.queryParameters['firmId'];
+          return NoticeRouteScreen(
+            noticeId: noticeId,
+            firmId: firmId,
           );
         },
       ),

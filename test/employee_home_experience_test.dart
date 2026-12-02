@@ -27,10 +27,8 @@ void main() {
   );
 
   group('Employee Experience Widget Tests', () {
-    testWidgets('EmployeeHomeTab renders greeting, firm card, and quick actions',
+    testWidgets('EmployeeHomeTab renders compact greeting and live feed sections without shortcut tiles',
         (WidgetTester tester) async {
-      int tappedIndex = -1;
-
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -39,7 +37,7 @@ void main() {
                 uid: 'user_alex',
                 userName: 'Alex Morgan',
                 firm: testFirm,
-                onNavigateToTab: (index) => tappedIndex = index,
+                onNavigateToTab: (_) {},
               ),
             ),
           ),
@@ -55,14 +53,14 @@ void main() {
       expect(find.textContaining('Alex'), findsOneWidget);
       expect(find.text('Apex Legal Partners'), findsAtLeastNWidgets(1));
 
-      // Check quick action labels
-      expect(find.text('Team Chat'), findsOneWidget);
-      expect(find.text('Directory'), findsOneWidget);
-      expect(find.text('Message'), findsOneWidget);
+      // Shortcut tiles removed in Phase 3
+      expect(find.text('#all-staff'), findsNothing);
+      expect(find.text('Team Chat'), findsNothing);
+      expect(find.text('Direct Chats'), findsNothing);
 
-      // Tap on Directory quick action (index 2)
-      await tester.tap(find.text('Directory'));
-      expect(tappedIndex, equals(2));
+      // Live feed sections present
+      expect(find.text('Mentions'), findsOneWidget);
+      expect(find.text('Polls awaiting your vote'), findsOneWidget);
     });
 
     testWidgets('EmployeeChatsTab renders title, firm context, and FAB',
@@ -134,7 +132,7 @@ void main() {
 
       expect(find.text('Alex Morgan'), findsOneWidget);
       expect(find.text('alex.morgan@apexlegal.com'), findsOneWidget);
-      expect(find.text('Workspace & Firm Details'), findsOneWidget);
+      expect(find.text('About'), findsOneWidget);
       expect(find.text('Apex Legal Partners'), findsOneWidget);
       expect(find.text('Sign Out'), findsOneWidget);
     });

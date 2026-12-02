@@ -261,7 +261,7 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
             children: [
               Icon(
                 Icons.poll_rounded,
-                color: widget.isMine ? onBubble : tokens.projectAccent,
+                color: widget.isMine ? onBubble : tokens.primary,
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -287,19 +287,20 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
               const Spacer(),
               if (isClosed)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
                     color: widget.isMine
-                        ? Colors.black.withValues(alpha: 0.2)
-                        : tokens.urgentBg,
-                    borderRadius: BorderRadius.circular(4),
+                        ? onBubble.withValues(alpha: 0.16)
+                        : tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(5),
+                    border: widget.isMine
+                        ? null
+                        : Border.all(color: tokens.border),
                   ),
                   child: Text(
                     'Closed',
                     style: TextStyle(
-                      color: widget.isMine
-                          ? const Color(0xFFFCA5A5)
-                          : tokens.urgentText,
+                      color: widget.isMine ? onBubbleMuted : tokens.textMuted,
                       fontSize: 10,
                       fontWeight: FontWeight.w700,
                     ),
@@ -310,7 +311,7 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
                   _formatRemainingTime(),
                   style: TextStyle(
                     color: widget.isMine
-                        ? const Color(0xFFFDE68A)
+                        ? tokens.warningSoft
                         : tokens.warningAccent,
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -339,7 +340,7 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: isSelected
-                          ? (widget.isMine ? onBubble : tokens.projectAccent)
+                          ? (widget.isMine ? onBubble : tokens.primary)
                           : (widget.isMine
                               ? onBubble.withValues(alpha: 0.2)
                               : tokens.border),
@@ -354,10 +355,8 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
                           height: 40,
                           decoration: BoxDecoration(
                             color: widget.isMine
-                                ? Colors.white.withValues(alpha: 0.22)
-                                : (isSelected
-                                    ? tokens.projectSoft
-                                    : tokens.primarySoft),
+                                ? onBubble.withValues(alpha: 0.22)
+                                : tokens.primarySoft,
                             borderRadius: BorderRadius.circular(9),
                           ),
                         ),
@@ -381,7 +380,7 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
                               color: isSelected
                                   ? (widget.isMine
                                       ? onBubble
-                                      : tokens.projectAccent)
+                                      : tokens.primary)
                                   : onBubbleMuted,
                             ),
                             const SizedBox(width: 8),
@@ -404,7 +403,7 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
                                 color: isSelected
                                     ? (widget.isMine
                                         ? onBubble
-                                        : tokens.projectAccent)
+                                        : tokens.primary)
                                     : onBubbleMuted,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12,
@@ -436,7 +435,7 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
                         'Close',
                         style: TextStyle(
                           color: widget.isMine
-                              ? const Color(0xFFFCA5A5)
+                              ? tokens.urgentBorder
                               : tokens.urgentText,
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -450,7 +449,7 @@ class _PollBubbleWidgetState extends State<PollBubbleWidget> {
                     child: Text(
                       'View votes',
                       style: TextStyle(
-                        color: widget.isMine ? onBubble : tokens.projectAccent,
+                        color: widget.isMine ? onBubble : tokens.primary,
                         decoration:
                             widget.isMine ? TextDecoration.underline : null,
                         fontSize: 11,

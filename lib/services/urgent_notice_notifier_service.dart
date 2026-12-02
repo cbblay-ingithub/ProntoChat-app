@@ -24,6 +24,7 @@ class UrgentNoticeNotifierService {
 
   void startListening({
     required String firmId,
+    String uid = '',
     String? userDepartmentId,
     required BuildContext context,
     required void Function(NoticeModel notice) onOpenNotice,
@@ -32,7 +33,11 @@ class UrgentNoticeNotifierService {
     _initialized = false;
 
     _urgentSub = NoticesService.instance
-        .streamLatestUrgentNotice(firmId: firmId, userDepartmentId: userDepartmentId)
+        .streamLatestUrgentNotice(
+          firmId: firmId,
+          uid: uid,
+          userDepartmentId: userDepartmentId,
+        )
         .listen((notice) {
       if (notice == null) return;
 
@@ -47,7 +52,7 @@ class UrgentNoticeNotifierService {
         _seenNoticeIds.add(notice.id);
         _showUrgentBanner(context, notice, onOpenNotice);
       }
-    });
+    }, onError: (_) {});
   }
 
   void _showUrgentBanner(

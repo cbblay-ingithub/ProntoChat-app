@@ -53,7 +53,7 @@ class ImageBubbleWidget extends StatelessWidget {
                 maxWidth: 280,
                 minWidth: 140,
               ),
-              color: tokens.surfaceSubtle,
+              color: tokens.textPrimary,
               child: AspectRatio(
                 aspectRatio: aspectRatio,
                 child: Image.network(
@@ -62,26 +62,56 @@ class ImageBubbleWidget extends StatelessWidget {
                   loadingBuilder: (context, child, loadingProgress) {
                     if (loadingProgress == null) return child;
                     return Container(
-                      color: tokens.surfaceSubtle,
-                      child: Center(
-                        child: SizedBox(
-                          width: 26,
-                          height: 26,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            value: loadingProgress.expectedTotalBytes != null
-                                ? loadingProgress.cumulativeBytesLoaded /
-                                    loadingProgress.expectedTotalBytes!
-                                : null,
-                            color: primaryColor,
+                      decoration: BoxDecoration(
+                        color: tokens.textPrimary,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Positioned.fill(
+                            child: Container(
+                              margin: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: tokens.surface.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
                           ),
-                        ),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.image_outlined,
+                                color: tokens.surface.withValues(alpha: 0.45),
+                                size: 28,
+                              ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  value: loadingProgress.expectedTotalBytes !=
+                                          null
+                                      ? loadingProgress.cumulativeBytesLoaded /
+                                          loadingProgress.expectedTotalBytes!
+                                      : null,
+                                  color: tokens.surface.withValues(alpha: 0.8),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     );
                   },
                   errorBuilder: (context, error, stackTrace) {
                     return Container(
-                      color: tokens.surfaceSubtle,
+                      decoration: BoxDecoration(
+                        color: tokens.textPrimary,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       padding: const EdgeInsets.all(16),
                       child: Center(
                         child: Column(
@@ -89,14 +119,14 @@ class ImageBubbleWidget extends StatelessWidget {
                           children: [
                             Icon(
                               Icons.broken_image_outlined,
-                              color: tokens.textMuted,
-                              size: 34,
+                              color: tokens.surface.withValues(alpha: 0.65),
+                              size: 32,
                             ),
                             const SizedBox(height: 8),
                             Text(
                               'Failed to load image',
                               style: TextStyle(
-                                color: tokens.textMuted,
+                                color: tokens.surface.withValues(alpha: 0.72),
                                 fontSize: 12,
                               ),
                             ),

@@ -1,17 +1,15 @@
 import 'package:flutter/material.dart';
 import '../../services/notices_service.dart';
-import '../../models/notice_model.dart';
 import '../../theme/pc_tokens.dart';
 
-/// Interactive reaction bar supporting exactly 5 specified emojis:
-/// 👍, ✅, ❤️, 🎉, 👀.
-/// Displays live reaction counts aggregated via Firestore count() queries.
-/// Tapping an emoji toggles it or switches the caller's reaction.
+/// Interactive reaction bar supporting the limited emoji set:
+/// 👍, ✅, ❤️, 🎉, 👀 stored as a compact map on the notice document.
 class NoticeReactionsWidget extends StatefulWidget {
   final String firmId;
   final String noticeId;
   final String currentUid;
   final Color primaryColor;
+  final Map<String, String> initialReactions;
 
   const NoticeReactionsWidget({
     super.key,
@@ -19,6 +17,7 @@ class NoticeReactionsWidget extends StatefulWidget {
     required this.noticeId,
     required this.currentUid,
     required this.primaryColor,
+    this.initialReactions = const {},
   });
 
   @override
@@ -26,62 +25,49 @@ class NoticeReactionsWidget extends StatefulWidget {
 }
 
 class _NoticeReactionsWidgetState extends State<NoticeReactionsWidget> {
-  Map<String, int> _counts = {
-    '👍': 0,
-    '✅': 0,
-    '❤️': 0,
-    '🎉': 0,
-    '👀': 0,
-  };
-  String? _userEmoji;
-  bool _isLoadingCounts = true;
+  late Map<String, String> _reactionsMap;
   bool _isToggling = false;
 
   @override
   void initState() {
     super.initState();
-    _loadCounts();
+    _reactionsMap = Map<String, String>.from(widget.initialReactions);
   }
 
-  Future<void> _loadCounts() async {
-    try {
-      final counts = await NoticesService.instance.getReactionCounts(
-        widget.firmId,
-        widget.noticeId,
-      );
-      if (mounted) {
-        setState(() {
-          _counts = counts;
-          _isLoadingCounts = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isLoadingCounts = false);
-      }
+  @override
+  void didUpdateWidget(covariant NoticeReactionsWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.noticeId != widget.noticeId ||
+        oldWidget.initialReactions != widget.initialReactions) {
+      _reactionsMap = Map<String, String>.from(widget.initialReactions);
     }
   }
+
+  Map<String, int> get _counts {
+    final counts = {for (final e in NoticesService.allowedEmojis) e: 0};
+    for (final emoji in _reactionsMap.values) {
+      if (counts.containsKey(emoji)) {
+        counts[emoji] = counts[emoji]! + 1;
+      }
+    }
+    return counts;
+  }
+
+  String? get _userEmoji => _reactionsMap[widget.currentUid];
 
   Future<void> _handleEmojiTap(String emoji) async {
     if (_isToggling) return;
     setState(() => _isToggling = true);
 
+    final previousMap = Map<String, String>.from(_reactionsMap);
     final previousEmoji = _userEmoji;
     final isRemoving = previousEmoji == emoji;
 
-    // Optimistic UI update
     setState(() {
       if (isRemoving) {
-        _userEmoji = null;
-        _counts[emoji] = (_counts[emoji] ?? 1) - 1;
-        if (_counts[emoji]! < 0) _counts[emoji] = 0;
+        _reactionsMap.remove(widget.currentUid);
       } else {
-        if (previousEmoji != null) {
-          _counts[previousEmoji] = (_counts[previousEmoji] ?? 1) - 1;
-          if (_counts[previousEmoji]! < 0) _counts[previousEmoji] = 0;
-        }
-        _userEmoji = emoji;
-        _counts[emoji] = (_counts[emoji] ?? 0) + 1;
+        _reactionsMap[widget.currentUid] = emoji;
       }
     });
 
@@ -93,12 +79,11 @@ class _NoticeReactionsWidgetState extends State<NoticeReactionsWidget> {
         emoji: emoji,
         currentEmoji: previousEmoji,
       );
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
-          _userEmoji = previousEmoji;
+          _reactionsMap = previousMap;
         });
-        _loadCounts();
       }
     } finally {
       if (mounted) {
@@ -110,114 +95,81 @@ class _NoticeReactionsWidgetState extends State<NoticeReactionsWidget> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.pcTokens;
-    final accent = PcTokens.readableAccentOnLight(widget.primaryColor);
+    final counts = _counts;
+    final userEmoji = _userEmoji;
 
-    return StreamBuilder<NoticeReaction?>(
-      stream: NoticesService.instance.streamUserReaction(
-        widget.firmId,
-        widget.noticeId,
-        widget.currentUid,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: tokens.border),
       ),
-      builder: (context, snapshot) {
-        if (snapshot.hasData && snapshot.data != null) {
-          _userEmoji = snapshot.data!.emoji;
-        } else if (snapshot.connectionState == ConnectionState.active &&
-            snapshot.data == null) {
-          _userEmoji = null;
-        }
-
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: tokens.border),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Reactions',
+            style: TextStyle(
+              color: tokens.textSecondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Reactions',
-                    style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: NoticesService.allowedEmojis.map((emoji) {
+              final isSelected = userEmoji == emoji;
+              final count = counts[emoji] ?? 0;
+
+              return InkWell(
+                onTap: () => _handleEmojiTap(emoji),
+                borderRadius: BorderRadius.circular(20),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected ? tokens.primarySoft : tokens.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isSelected ? tokens.primaryBorder : tokens.border,
+                      width: isSelected ? 1.4 : 1.0,
                     ),
                   ),
-                  if (_isLoadingCounts)
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.5,
-                        color: tokens.textMuted,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        emoji,
+                        style: const TextStyle(fontSize: 18),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: NoticesService.allowedEmojis.map((emoji) {
-                  final isSelected = _userEmoji == emoji;
-                  final count = _counts[emoji] ?? 0;
-
-                  return InkWell(
-                    onTap: () => _handleEmojiTap(emoji),
-                    borderRadius: BorderRadius.circular(20),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? accent.withValues(alpha: 0.12)
-                            : tokens.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: isSelected
-                              ? accent.withValues(alpha: 0.45)
-                              : tokens.border,
-                          width: isSelected ? 1.4 : 1.0,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            emoji,
-                            style: const TextStyle(fontSize: 18),
+                      if (count > 0) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '$count',
+                          style: TextStyle(
+                            color: isSelected
+                                ? tokens.textPrimary
+                                : tokens.textSecondary,
+                            fontSize: 13,
+                            fontWeight:
+                                isSelected ? FontWeight.w700 : FontWeight.w600,
                           ),
-                          if (count > 0) ...[
-                            const SizedBox(width: 6),
-                            Text(
-                              '$count',
-                              style: TextStyle(
-                                color:
-                                    isSelected ? accent : tokens.textSecondary,
-                                fontSize: 13,
-                                fontWeight: isSelected
-                                    ? FontWeight.w700
-                                    : FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 }

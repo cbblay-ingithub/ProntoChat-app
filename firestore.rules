@@ -177,15 +177,23 @@ service cloud.firestore {
       );
     }
 
-    // Helper to evaluate if caller is an addressed reader or author of a notice
+    // Helper to evaluate if caller is an addressed reader, author, or firm admin/lead
     function canReadNotice(firmId, noticeData) {
       return isActiveMember(firmId) && (
         noticeData.authorId == request.auth.uid ||
-        (noticeData.get('status', '') == 'published' &&
-         ('firm' in noticeData.audienceKeys ||
+        isFirmAdmin(firmId) ||
+        (exists(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.get('role', '') == 'lead') ||
+        (noticeData.status == 'published' && (
+          'all' in noticeData.audienceKeys ||
+          'firm' in noticeData.audienceKeys ||
+          ('user:' + request.auth.uid) in noticeData.audienceKeys ||
           (exists(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)) &&
            'departmentId' in get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data &&
-           ('dept:' + get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.departmentId) in noticeData.audienceKeys)))
+           get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.departmentId is string &&
+           get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.departmentId.size() > 0 &&
+           ('dept:' + get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.departmentId) in noticeData.audienceKeys)
+        ))
       );
     }
 
@@ -272,12 +280,22 @@ service cloud.firestore {
           (request.resource.data.get('type', 'text') != 'image' ||
            ('media' in request.resource.data && isValidMediaRef(request.resource.data.media, 'chat')));
         allow update: if isConversationMember(conversationId) &&
-          resource.data.senderId == request.auth.uid &&
-          request.resource.data.senderId == resource.data.senderId &&
           (
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'content', 'editedAt', 'searchTokens']) ||
-            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'content', 'deleted', 'editedAt', 'searchTokens']) &&
-             request.resource.data.deleted == true)
+            (resource.data.senderId == request.auth.uid &&
+             request.resource.data.senderId == resource.data.senderId &&
+             (
+               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'content', 'editedAt', 'searchTokens']) ||
+               (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'content', 'deleted', 'editedAt', 'searchTokens']) &&
+                request.resource.data.deleted == true)
+             )) ||
+            (resource.data.get('deleted', false) != true &&
+             (!('firmId' in get(/databases/$(database)/documents/Conversations/$(conversationId)).data) ||
+              isActiveMember(get(/databases/$(database)/documents/Conversations/$(conversationId)).data.firmId)) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+             request.resource.data.get('reactions', {}) is map &&
+             request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+             (!(request.auth.uid in request.resource.data.get('reactions', {})) ||
+              request.resource.data.reactions[request.auth.uid] in ['👍', '❤️', '😂', '😮', '🎉', '🙏']))
           );
         allow delete: if false;
       }
@@ -386,7 +404,9 @@ service cloud.firestore {
            request.auth.uid in request.resource.data.participantIds) ||
           (request.resource.data.type == 'direct' &&
            request.auth.uid in request.resource.data.participantIds) ||
-          (request.resource.data.type == 'allStaff' && isFirmAdmin(firmId))
+          (request.resource.data.type == 'allStaff' &&
+           conversationId == 'all_staff' &&
+           isActiveMember(firmId))
         );
 
         allow update: if canAccessFirmConversation(firmId, conversationId) && (
@@ -436,7 +456,9 @@ service cloud.firestore {
             ((conversationId != 'all_staff' &&
               (!exists(/databases/$(database)/documents/Firms/$(firmId)/conversations/$(conversationId)) ||
                get(/databases/$(database)/documents/Firms/$(firmId)/conversations/$(conversationId)).data.get('type', '') != 'allStaff')) ||
-             get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.role in ['admin', 'lead', 'super_admin']) &&
+             isFirmAdmin(firmId) ||
+             (exists(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.get('role', '') in ['admin', 'lead', 'super_admin'])) &&
             (request.resource.data.get('type', 'text') != 'poll' ||
              (conversationId != 'direct' &&
               (conversationId == 'general' || conversationId == firmId ||
@@ -467,7 +489,14 @@ service cloud.firestore {
                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['poll']) &&
                resource.data.poll.get('closedAt', null) == null &&
                request.resource.data.poll.get('closedAt', null) != null &&
-               request.resource.data.poll.diff(resource.data.poll).affectedKeys().hasOnly(['closedAt']))
+               request.resource.data.poll.diff(resource.data.poll).affectedKeys().hasOnly(['closedAt'])) ||
+              // Toggling or removing own reaction in compact `reactions` map
+              (resource.data.get('deleted', false) != true &&
+               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+               request.resource.data.get('reactions', {}) is map &&
+               request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+               (!(request.auth.uid in request.resource.data.get('reactions', {})) ||
+                request.resource.data.reactions[request.auth.uid] in ['👍', '❤️', '😂', '😮', '🎉', '🙏']))
             );
 
           allow delete: if false;
@@ -571,15 +600,7 @@ service cloud.firestore {
       match /notices/{noticeId} {
         allow get: if canReadNotice(firmId, resource.data);
 
-        allow list: if isActiveMember(firmId) && (
-          resource.data.authorId == request.auth.uid ||
-          (resource.data.status == 'published' && (
-            'firm' in resource.data.audienceKeys ||
-            (exists(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)) &&
-             'departmentId' in get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data &&
-             ('dept:' + get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.departmentId) in resource.data.audienceKeys)
-          ))
-        );
+        allow list: if canReadNotice(firmId, resource.data);
 
         allow create: if isSignedIn() &&
           canPostNotice(firmId, request.resource.data) &&
@@ -646,7 +667,20 @@ service cloud.firestore {
            request.resource.data.status == 'retracted' &&
            request.resource.data.retractedBy == request.auth.uid &&
            request.resource.data.retractedAt == request.time &&
-           getAfter(/databases/$(database)/documents/Firms/$(firmId)/noticeIndex/$(noticeId)).data.status == 'retracted')
+           getAfter(/databases/$(database)/documents/Firms/$(firmId)/noticeIndex/$(noticeId)).data.status == 'retracted') ||
+          // Case 3: Addressed reader toggling own entry in compact `reactions` map
+          (canReadNotice(firmId, resource.data) &&
+           resource.data.status == 'published' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+           request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+           (!(request.auth.uid in request.resource.data.get('reactions', {})) ||
+            request.resource.data.reactions[request.auth.uid] in ['👍', '✅', '❤️', '🎉', '👀'])) ||
+          // Case 4: Addressed reader incrementing `ackCount` by 1 when `requiresAck` is true
+          (canReadNotice(firmId, resource.data) &&
+           resource.data.status == 'published' &&
+           resource.data.get('requiresAck', resource.data.type == 'policy') == true &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ackCount']) &&
+           request.resource.data.ackCount == resource.data.get('ackCount', 0) + 1)
         );
 
         allow delete: if false;
@@ -672,7 +706,8 @@ service cloud.firestore {
             request.auth.uid == uid &&
             canReadNotice(firmId, get(/databases/$(database)/documents/Firms/$(firmId)/notices/$(noticeId)).data) &&
             get(/databases/$(database)/documents/Firms/$(firmId)/notices/$(noticeId)).data.status == 'published' &&
-            get(/databases/$(database)/documents/Firms/$(firmId)/notices/$(noticeId)).data.type == 'policy' &&
+            (get(/databases/$(database)/documents/Firms/$(firmId)/notices/$(noticeId)).data.type == 'policy' ||
+             get(/databases/$(database)/documents/Firms/$(firmId)/notices/$(noticeId)).data.get('requiresAck', false) == true) &&
             request.resource.data.version == get(/databases/$(database)/documents/Firms/$(firmId)/notices/$(noticeId)).data.version &&
             request.resource.data.at == request.time;
           allow delete: if false;
@@ -698,7 +733,7 @@ service cloud.firestore {
         allow create: if isSignedIn() && isActiveMember(firmId) &&
           request.resource.data.authorId == request.auth.uid &&
           request.resource.data.status == 'published' &&
-          request.resource.data.keys().hasOnly(['authorId', 'authorName', 'type', 'audienceKeys', 'audienceNames', 'createdAt', 'expiresAt', 'status', 'version', 'retractedAt', 'retractedBy', 'retractReason']) &&
+          request.resource.data.keys().hasOnly(['authorId', 'authorName', 'type', 'audienceKeys', 'audienceNames', 'audienceCount', 'createdAt', 'expiresAt', 'status', 'version', 'retractedAt', 'retractedBy', 'retractReason']) &&
           !request.resource.data.keys().hasAny(['title', 'body', 'media', 'videoLinks']) &&
           existsAfter(/databases/$(database)/documents/Firms/$(firmId)/notices/$(noticeId));
 

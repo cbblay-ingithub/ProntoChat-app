@@ -92,25 +92,37 @@ class _NoticeImageCarouselState extends State<NoticeImageCarousel> {
                       loadingBuilder: (context, child, progress) {
                         if (progress == null) return child;
                         return Container(
-                          color: tokens.surfaceSubtle,
-                          child: Center(
-                            child: CircularProgressIndicator(
-                              value: progress.expectedTotalBytes != null
-                                  ? progress.cumulativeBytesLoaded /
-                                      progress.expectedTotalBytes!
-                                  : null,
-                              color: tokens.primary,
-                            ),
+                          color: tokens.textPrimary,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Positioned.fill(
+                                child: Container(
+                                  margin: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    color: tokens.surface.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                              ),
+                              CircularProgressIndicator(
+                                value: progress.expectedTotalBytes != null
+                                    ? progress.cumulativeBytesLoaded /
+                                        progress.expectedTotalBytes!
+                                    : null,
+                                color: tokens.surface.withValues(alpha: 0.8),
+                              ),
+                            ],
                           ),
                         );
                       },
                       errorBuilder: (context, error, stackTrace) {
                         return Container(
-                          color: tokens.surfaceSubtle,
+                          color: tokens.textPrimary,
                           child: Center(
                             child: Icon(
                               Icons.broken_image_outlined,
-                              color: tokens.textMuted,
+                              color: tokens.surface.withValues(alpha: 0.6),
                               size: 36,
                             ),
                           ),

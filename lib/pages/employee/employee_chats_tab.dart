@@ -789,9 +789,8 @@ class _EmployeeChatsTabState extends State<EmployeeChatsTab> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: tokens.textMuted, fontSize: 11.5),
         ),
-        onTap: () async {
-          await DBService.instance.ensureAllStaffChannel(widget.firm.firmId);
-          if (!context.mounted) return;
+        onTap: () {
+          DBService.instance.ensureAllStaffChannel(widget.firm.firmId);
           if (widget.onSelectChat != null) {
             widget.onSelectChat!(ActiveChatSelection.allStaff());
             return;

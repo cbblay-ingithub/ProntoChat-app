@@ -226,3 +226,79 @@ final brandThemeProvider = Provider<ThemeData>((ref) {
   );
 });
 
+/// Dark ThemeData matching the approved firm's accent for employee dark mode.
+final brandDarkThemeProvider = Provider<ThemeData>((ref) {
+  final currentFirm = ref.watch(currentFirmProvider);
+  final membershipAsync = ref.watch(myMembershipStreamProvider);
+
+  final membershipDoc = membershipAsync.value;
+  final isApproved = membershipDoc != null &&
+      membershipDoc.exists &&
+      (membershipDoc.data()?['status'] == 'approved' ||
+          membershipDoc.data()?['status'] == 'active');
+
+  if (!isApproved || currentFirm == null) {
+    return PcThemeBuilder.buildDarkTheme();
+  }
+
+  final primaryColor = hexToColor(
+    currentFirm.primaryColor,
+    PcTokens.defaultBrandBlue,
+  );
+  final secondaryColor = currentFirm.secondaryColor != null
+      ? hexToColor(currentFirm.secondaryColor!, primaryColor)
+      : primaryColor;
+
+  return PcThemeBuilder.buildDarkTheme(
+    primaryColor: primaryColor,
+    secondaryColor: secondaryColor,
+  );
+});
+
+/// Manages the employee user's Light/Dark ThemeMode with zero startup delay
+/// and non-blocking Firestore persistence on `Users/{uid}.themeMode`.
+class EmployeeThemeModeNotifier extends StateNotifier<ThemeMode> {
+  EmployeeThemeModeNotifier() : super(ThemeMode.light);
+
+  String? _loadedUid;
+
+  Future<void> syncForUser(String? uid) async {
+    if (uid == null || uid.isEmpty || uid == _loadedUid) return;
+    _loadedUid = uid;
+    try {
+      final doc =
+          await FirebaseFirestore.instance.collection('Users').doc(uid).get();
+      if (!mounted) return;
+      final saved = doc.data()?['themeMode'] as String?;
+      if (saved == 'dark') {
+        state = ThemeMode.dark;
+      } else if (saved == 'light') {
+        state = ThemeMode.light;
+      }
+    } catch (_) {
+      // Keep default ThemeMode.light silently when offline or uninitialized.
+    }
+  }
+
+  Future<void> setDarkMode(bool enabled, {String? uid}) async {
+    final next = enabled ? ThemeMode.dark : ThemeMode.light;
+    state = next;
+
+    final targetUid = (uid != null && uid.isNotEmpty) ? uid : _loadedUid;
+    if (targetUid != null && targetUid.isNotEmpty) {
+      _loadedUid = targetUid;
+      try {
+        await FirebaseFirestore.instance
+            .collection('Users')
+            .doc(targetUid)
+            .set({'themeMode': next.name}, SetOptions(merge: true));
+      } catch (_) {}
+    }
+  }
+}
+
+final employeeThemeModeProvider =
+    StateNotifierProvider<EmployeeThemeModeNotifier, ThemeMode>((ref) {
+  return EmployeeThemeModeNotifier();
+});
+

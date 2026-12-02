@@ -194,12 +194,12 @@ class _HomePageState extends ConsumerState<HomePage> {
         index: mobileIndex,
         children: tabs,
       ),
-      bottomNavigationBar: StreamBuilder<DateTime?>(
-        stream: NoticesService.instance.streamLastSeenAt(firm.firmId, uid),
+      bottomNavigationBar: StreamBuilder<NoticeUserState>(
+        stream: NoticesService.instance.streamNoticeUserState(firm.firmId, uid),
         builder: (context, noticeSnap) {
-          final lastSeen = noticeSnap.data;
-          final bool hasUnreadNotice = NoticesService.instance.cachedFeed
-              .any((n) => n.isNewFor(lastSeen));
+          final userState = noticeSnap.data ?? NoticeUserState.empty;
+          final bool hasUnreadNotice =
+              NoticesService.instance.cachedFeed.any(userState.isUnread);
 
           return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: DBService.instance.streamUnreadMentions(
@@ -678,12 +678,12 @@ class _HomePageState extends ConsumerState<HomePage> {
             const SizedBox(height: 12),
 
             // Navigation Items with Unread Streams
-            StreamBuilder<DateTime?>(
-              stream: NoticesService.instance.streamLastSeenAt(firm.firmId, uid),
+            StreamBuilder<NoticeUserState>(
+              stream: NoticesService.instance.streamNoticeUserState(firm.firmId, uid),
               builder: (context, noticeSnap) {
-                final lastSeen = noticeSnap.data;
-                final hasUnreadNotice = NoticesService.instance.cachedFeed
-                    .any((n) => n.isNewFor(lastSeen));
+                final userState = noticeSnap.data ?? NoticeUserState.empty;
+                final hasUnreadNotice =
+                    NoticesService.instance.cachedFeed.any(userState.isUnread);
 
                 return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                   stream: DBService.instance.streamUnreadMentions(
