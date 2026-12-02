@@ -390,6 +390,22 @@ class NoticesService {
           departmentId: departmentId,
         );
 
+        void attachLegacyFirmOnlyFallback() {
+          attachQuery(
+            buildEmployeeQuery(
+              const ['firm'],
+              withOrderBy: false,
+              rawLimit: limit * 3,
+            ),
+            rawLimit: limit * 3,
+            onQueryError: (err, st) {
+              if (!controller.isClosed) {
+                controller.addError(err, st);
+              }
+            },
+          );
+        }
+
         void attachLegacyFallback() {
           attachQuery(
             buildEmployeeQuery(
@@ -399,7 +415,15 @@ class NoticesService {
             ),
             rawLimit: limit * 3,
             onQueryError: (err, st) {
-              if (!controller.isClosed) {
+              final lower = err.toString().toLowerCase();
+              if (legacyKeys.length > 1 &&
+                  (lower.contains('permission-denied') ||
+                      lower.contains('permission_denied'))) {
+                debugPrint(
+                  '[NoticesService] Legacy dept query permission-denied, falling back to firm-wide notices: $err',
+                );
+                attachLegacyFirmOnlyFallback();
+              } else if (!controller.isClosed) {
                 controller.addError(err, st);
               }
             },

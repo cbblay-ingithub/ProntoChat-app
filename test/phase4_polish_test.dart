@@ -556,5 +556,13 @@ void main() {
 
       expect(find.text('Recovered Notice'), findsOneWidget);
     });
+
+    test('legacyAudienceKeysForUser returns strict firm/dept fallback keys', () {
+      expect(NoticesService.legacyAudienceKeysForUser(), ['firm']);
+      expect(
+        NoticesService.legacyAudienceKeysForUser(departmentId: 'eng'),
+        ['firm', 'dept:eng'],
+      );
+    });
   });
 }
