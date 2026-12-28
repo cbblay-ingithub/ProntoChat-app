@@ -2,26 +2,34 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="description" content="Welcome to ProntoChat. Download the application to join your secure corporate workspace.">
-  <title>Welcome to ProntoChat</title>
-  
-  <!-- Premium Font -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="ProntoChat Workspace Gateway — Join your organization's mobile workspace or verify your team invitation.">
+  <title>ProntoChat — Corporate Workspace Gateway</title>
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+
   <style>
     :root {
-      --bg-dark: #090d16;
-      --panel-dark: rgba(17, 24, 39, 0.7);
-      --border-color: rgba(255, 255, 255, 0.08);
-      --accent-blue: #3b82f6;
-      --accent-blue-glow: rgba(59, 130, 246, 0.5);
-      --accent-blue-hover: #2563eb;
-      --text-primary: #f8fafc;
-      --text-secondary: #94a3b8;
-      --text-muted: #64748b;
+      --bg-base: #070B14;
+      --bg-card: rgba(15, 23, 42, 0.78);
+      --bg-elevated: rgba(30, 41, 59, 0.65);
+      --border-subtle: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.26);
+      --accent: #3B82F6;
+      --accent-fg: #FFFFFF;
+      --accent-soft: rgba(59, 130, 246, 0.15);
+      --accent-glow: rgba(59, 130, 246, 0.38);
+      --text-primary: #F8FAFC;
+      --text-secondary: #CBD5E1;
+      --text-muted: #94A3B8;
+      --success: #10B981;
+      --success-soft: rgba(16, 185, 129, 0.14);
+      --warning: #F59E0B;
+      --warning-soft: rgba(245, 158, 11, 0.14);
+      --danger: #EF4444;
+      --danger-soft: rgba(239, 68, 68, 0.14);
     }
 
     * {
@@ -30,461 +38,848 @@
       padding: 0;
       font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
     }
 
     body {
-      background-color: var(--bg-dark);
+      background-color: var(--bg-base);
       color: var(--text-primary);
       min-height: 100vh;
       display: flex;
-      justify-content: center;
+      flex-direction: column;
       align-items: center;
-      overflow-x: hidden;
+      justify-content: space-between;
+      padding: 28px 18px 22px;
       position: relative;
+      overflow-x: hidden;
     }
 
-    /* Ambient Background Glows */
-    .glow-container {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
       pointer-events: none;
       z-index: 0;
       overflow: hidden;
     }
 
-    .glow-orb-1 {
+    .ambient-orb-top {
       position: absolute;
-      top: -10%;
-      left: -10%;
-      width: 80%;
-      height: 60%;
-      background: radial-gradient(circle, rgba(59, 130, 246, 0.15) 0%, rgba(59, 130, 246, 0) 70%);
-      filter: blur(50px);
-      animation: float-slow 12s ease-in-out infinite alternate;
+      top: -140px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 620px;
+      height: 420px;
+      background: radial-gradient(circle, var(--accent-soft) 0%, rgba(0, 0, 0, 0) 70%);
+      filter: blur(44px);
+      transition: background 0.5s ease;
     }
 
-    .glow-orb-2 {
-      position: absolute;
-      bottom: -10%;
-      right: -10%;
-      width: 80%;
-      height: 60%;
-      background: radial-gradient(circle, rgba(96, 165, 250, 0.1) 0%, rgba(96, 165, 250, 0) 70%);
-      filter: blur(60px);
-      animation: float-slow 15s ease-in-out infinite alternate-reverse;
-    }
-
-    @keyframes float-slow {
-      0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(5%, 8%) scale(1.05); }
-    }
-
-    /* Mobile Container Limit */
-    .app-container {
+    .shell {
       width: 100%;
-      max-width: 480px;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding: 2.5rem 1.5rem 1.5rem 1.5rem;
+      max-width: 520px;
       position: relative;
       z-index: 1;
-      animation: fade-in 0.8s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-
-    @keyframes fade-in {
-      from { opacity: 0; transform: translateY(20px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    header {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      text-align: center;
-      margin-top: 1.5rem;
+      gap: 18px;
+      margin: auto 0;
     }
 
-    /* Animated Brand Logo */
-    .logo-wrapper {
-      position: relative;
-      margin-bottom: 2rem;
+    /* Top Brand Bar */
+    .brand-bar {
       display: flex;
-      justify-content: center;
       align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
     }
 
-    .logo-pulse {
-      position: absolute;
-      width: 76px;
-      height: 76px;
-      border-radius: 22px;
-      background: var(--accent-blue);
-      opacity: 0.15;
-      filter: blur(8px);
-      animation: pulse-ring 3s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
-    }
-
-    .logo-container {
-      width: 68px;
-      height: 68px;
-      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-      border: 1.5px solid var(--border-color);
-      border-radius: 20px;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
-      position: relative;
-      z-index: 2;
-      transition: transform 0.3s ease;
-    }
-
-    .logo-container:active {
-      transform: scale(0.95);
-    }
-
-    .logo-svg {
-      width: 34px;
-      height: 34px;
-      fill: none;
-      stroke: var(--accent-blue);
-      stroke-width: 2.5;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-      filter: drop-shadow(0 0 6px var(--accent-blue-glow));
-    }
-
-    @keyframes pulse-ring {
-      0% { transform: scale(0.95); opacity: 0.2; }
-      50% { transform: scale(1.15); opacity: 0.1; }
-      100% { transform: scale(0.95); opacity: 0.2; }
-    }
-
-    /* Welcome Text styling */
-    h1 {
-      font-size: 1.85rem;
-      font-weight: 800;
-      letter-spacing: -0.025em;
-      line-height: 1.25;
-      margin-bottom: 0.75rem;
-      background: linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .instruction {
-      font-size: 0.95rem;
-      color: var(--text-secondary);
-      line-height: 1.6;
-      max-width: 88%;
-      margin: 0 auto;
-    }
-
-    /* Custom Tenant Workspace Badge */
-    .firm-badge {
+    .brand-lockup {
       display: inline-flex;
       align-items: center;
-      gap: 0.5rem;
-      background: rgba(59, 130, 246, 0.08);
-      border: 1px solid rgba(59, 130, 246, 0.2);
-      padding: 0.5rem 0.85rem;
-      border-radius: 12px;
-      margin-top: 1.75rem;
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: #60a5fa;
-      letter-spacing: 0.01em;
-      transition: all 0.3s ease;
-      opacity: 0;
-      transform: scale(0.9);
-    }
-
-    .firm-badge.visible {
-      opacity: 1;
-      transform: scale(1);
-    }
-
-    .firm-badge-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background-color: #3b82f6;
-      box-shadow: 0 0 8px #60a5fa;
-      animation: pulse-dot 2s infinite;
-    }
-
-    @keyframes pulse-dot {
-      0% { transform: scale(1); opacity: 0.5; }
-      50% { transform: scale(1.4); opacity: 1; }
-      100% { transform: scale(1); opacity: 0.5; }
-    }
-
-    /* Middle Layout for Visual Flow */
-    .content-middle {
-      flex-grow: 1;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      margin: 2.5rem 0;
-    }
-
-    .card-panel {
-      width: 100%;
-      background: var(--panel-dark);
-      border: 1.5px solid var(--border-color);
-      border-radius: 28px;
-      padding: 2rem 1.5rem;
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.5);
-      display: flex;
-      flex-direction: column;
-      gap: 1.25rem;
-    }
-
-    /* Premium Tactile Buttons */
-    .btn {
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 0.75rem;
-      width: 100%;
-      padding: 1.1rem 1.5rem;
-      font-size: 0.95rem;
-      font-weight: 700;
+      gap: 10px;
       text-decoration: none;
-      border-radius: 18px;
-      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-      cursor: pointer;
-      user-select: none;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    /* Primary Android Button */
-    .btn-android {
-      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
-      color: #ffffff;
-      border: none;
-      box-shadow: 0 4px 15px -3px rgba(37, 99, 235, 0.4), 
-                  0 0 0 1px rgba(255, 255, 255, 0.1) inset;
-    }
-
-    .btn-android:hover, .btn-android:focus {
-      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-      box-shadow: 0 8px 25px -4px rgba(37, 99, 235, 0.5), 
-                  0 0 0 1px rgba(255, 255, 255, 0.2) inset;
-    }
-
-    .btn-android:active {
-      transform: scale(0.98);
-      box-shadow: 0 2px 10px -2px rgba(37, 99, 235, 0.3);
-    }
-
-    /* Secondary iOS Button */
-    .btn-ios {
-      background: rgba(30, 41, 59, 0.4);
       color: var(--text-primary);
-      border: 1.5px solid rgba(255, 255, 255, 0.08);
-      box-shadow: 0 4px 12px -5px rgba(0, 0, 0, 0.2);
     }
 
-    .btn-ios:hover, .btn-ios:focus {
-      background: rgba(30, 41, 59, 0.7);
-      border-color: rgba(255, 255, 255, 0.2);
-      box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.3);
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--accent), #1E293B);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px -6px var(--accent-glow);
     }
 
-    .btn-ios:active {
-      transform: scale(0.98);
-      background: rgba(30, 41, 59, 0.9);
-    }
-
-    .btn-icon {
+    .brand-mark svg {
       width: 20px;
       height: 20px;
-      fill: currentColor;
+      stroke: #FFFFFF;
+      fill: none;
+      stroke-width: 2.1;
+      stroke-linecap: round;
+      stroke-linejoin: round;
     }
 
-    /* Footnotes and security trust badges */
-    .trust-footer {
+    .brand-title {
+      font-size: 1.05rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .mode-chip {
+      font-size: 0.73rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+    }
+
+    /* Cards */
+    .card {
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 22px;
+      padding: 24px 22px;
+      box-shadow: 0 24px 48px -16px rgba(0, 0, 0, 0.65);
+    }
+
+    .hero-banner {
+      width: 100%;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+      margin-bottom: 18px;
+      background: #0F172A;
+      aspect-ratio: 720 / 309;
+      display: block;
+    }
+
+    .hero-banner img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      padding: 5px 11px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+    }
+
+    .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+    .dot.warn { background: var(--warning); box-shadow: 0 0 8px var(--warning); }
+    .dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+
+    h1 {
+      font-size: 1.55rem;
+      font-weight: 800;
+      line-height: 1.22;
+      letter-spacing: -0.025em;
+      margin-bottom: 8px;
+    }
+
+    .subtitle {
+      font-size: 0.92rem;
+      line-height: 1.55;
+      color: var(--text-muted);
+    }
+
+    /* Alert / Verification Banners */
+    .notice-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 13px;
+      font-size: 0.84rem;
+      line-height: 1.45;
+      display: none;
+    }
+
+    .notice-box.show { display: block; }
+    .notice-box.ok {
+      background: var(--success-soft);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #A7F3D0;
+    }
+    .notice-box.warn {
+      background: var(--warning-soft);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #FDE68A;
+    }
+    .notice-box.err {
+      background: var(--danger-soft);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #FECACA;
+    }
+
+    /* Copy Credentials Box */
+    .cred-grid {
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 1.25rem;
-      text-align: center;
-      margin-top: auto;
+      gap: 10px;
+      margin-top: 18px;
     }
 
-    .security-badge {
+    .cred-row {
       display: flex;
       align-items: center;
-      gap: 0.45rem;
-      font-size: 0.75rem;
-      font-weight: 600;
-      color: var(--text-muted);
-      letter-spacing: 0.02em;
-      text-transform: uppercase;
-      background: rgba(255, 255, 255, 0.02);
-      padding: 0.35rem 0.75rem;
-      border-radius: 30px;
-      border: 1px solid rgba(255, 255, 255, 0.03);
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 13px;
+      border-radius: 13px;
+      background: rgba(2, 6, 23, 0.55);
+      border: 1px solid var(--border-subtle);
     }
 
-    .security-badge svg {
-      width: 12px;
-      height: 12px;
-      fill: none;
-      stroke: currentColor;
-      stroke-width: 2;
+    .cred-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
     }
 
-    .footer-links {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      line-height: 1.5;
-    }
-
-    .footer-links span {
-      display: block;
-      margin-top: 0.25rem;
+    .cred-label {
       font-size: 0.7rem;
-      opacity: 0.7;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
     }
 
-    /* Screen Reader Only Utility */
-    .sr-only {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
+    .cred-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text-primary);
       overflow: hidden;
-      clip: rect(0, 0, 0, 0);
+      text-overflow: ellipsis;
       white-space: nowrap;
-      border: 0;
+    }
+
+    /* Buttons */
+    .btn-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 13px 16px;
+      border-radius: 13px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 0.14s ease, filter 0.14s ease, background 0.2s ease;
+    }
+
+    .btn:active { transform: scale(0.985); }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-fg);
+      box-shadow: 0 10px 24px -6px var(--accent-glow);
+    }
+
+    .btn-primary:hover { filter: brightness(1.07); }
+
+    .btn-secondary {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover { background: rgba(51, 65, 85, 0.8); }
+
+    .btn-mini {
+      padding: 7px 12px;
+      border-radius: 9px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .btn-mini:hover { background: rgba(51, 65, 85, 0.85); }
+
+    .btn svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+      flex-shrink: 0;
+    }
+
+    /* Forms */
+    .field-group {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .input {
+      flex: 1;
+      min-width: 0;
+      background: rgba(2, 6, 23, 0.65);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 12px 14px;
+      color: var(--text-primary);
+      font-size: 0.9rem;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .input:focus {
+      border-color: var(--accent);
+    }
+
+    .input::placeholder {
+      color: #64748B;
+    }
+
+    .divider-label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 18px 0 10px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .divider-label::before,
+    .divider-label::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border-subtle);
+    }
+
+    .section-title {
+      font-size: 1.02rem;
+      font-weight: 700;
+      margin-bottom: 5px;
+    }
+
+    .helper-note {
+      margin-top: 10px;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-decoration: underline;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Footer */
+    footer {
+      width: 100%;
+      max-width: 520px;
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 18px 6px 0;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid var(--border-subtle);
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    @media (max-width: 440px) {
+      .btn-row { grid-template-columns: 1fr; }
+      .field-group { flex-direction: column; }
     }
   </style>
 </head>
 <body>
-
-  <!-- Animated background blobs -->
-  <div class="glow-container" aria-hidden="true">
-    <div class="glow-orb-1"></div>
-    <div class="glow-orb-2"></div>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb-top"></div>
   </div>
 
-  <div class="app-container">
-    
-    <!-- Header with Branding -->
-    <header>
-      <div class="logo-wrapper">
-        <div class="logo-pulse"></div>
-        <div class="logo-container">
-          <!-- Premium ProntoChat Logo SVG -->
-          <svg class="logo-svg" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <div class="shell">
+    <!-- Top Brand Header -->
+    <div class="brand-bar">
+      <a href="/" class="brand-lockup" id="brandHomeLink">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-            <path d="M13 8l-3 3h4l-3 3" stroke-width="2" stroke-linejoin="bevel"></path>
+            <path d="M13 8l-3 3h4l-3 3"></path>
           </svg>
         </div>
-      </div>
-      
-      <h1>Welcome to your Workspace</h1>
-      <p class="instruction">You are one step away from joining your team. Choose your platform to download the mobile app and connect.</p>
-      
-      <!-- Dynamically filled with Workspace Firm ID if present -->
-      <div id="firmBadge" class="firm-badge" aria-live="polite">
-        <span class="firm-badge-dot"></span>
-        <span id="firmBadgeText">Secure Workspace</span>
-      </div>
-    </header>
+        <span class="brand-title">ProntoChat</span>
+      </a>
+      <span class="mode-chip" id="modeChip">Workspace Gateway</span>
+    </div>
 
-    <!-- Main Download CTA card -->
-    <main class="content-middle">
-      <div class="card-panel">
-        
-        <!-- Android Download Button (Primary) -->
-        <a id="btnAndroid" class="btn btn-android" href="https://play.google.com/store/apps/details?id=com.example.pronto_chat" target="_blank" rel="noopener noreferrer">
-          <!-- Google Play Icon -->
-          <svg class="btn-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path d="M3.609 1.814L13.783 12 3.609 22.186A2.22 2.22 0 0 1 3 20.6V3.4c0-.622.22-1.19.609-1.586zM14.97 13.186l2.871 2.87-12.832 7.37c-.38.22-.816.32-1.246.3a2.227 2.227 0 0 1-1.373-.684l12.58-12.58 2.871 2.874-.001-.01-.08.08zM14.97 10.814L2.39 23.394A2.227 2.227 0 0 1 1 22.021V1.979C1 1.258 1.542.66 2.261.621A2.25 2.25 0 0 1 3.61.814l11.36 10zm3.87 2.372l3.753-2.155a2.23 2.23 0 0 0 0-3.862l-3.753-2.155-3.057 3.056.001.002.062.062 6.747 5.09-3.053 3.052v-.09z"/>
+    <!-- =================================================================== -->
+    <!-- MODE 1: EMPLOYEE INVITE / QR ONBOARDING VIEW (?firmId=...)          -->
+    <!-- =================================================================== -->
+    <section id="inviteView" class="card hidden" aria-live="polite">
+      <div class="eyebrow">
+        <span class="dot" id="firmVerifyDot"></span>
+        <span id="firmVerifyLabel">Verifying Workspace…</span>
+      </div>
+
+      <h1 id="inviteHeading">Join Your Team Workspace</h1>
+      <p class="subtitle" id="inviteSubtitle">
+        Open this invitation in the ProntoChat mobile app, or copy your Workspace ID below after installing.
+      </p>
+
+      <div id="firmAlertBox" class="notice-box"></div>
+
+      <!-- Copyable Credentials -->
+      <div class="cred-grid">
+        <div class="cred-row">
+          <div class="cred-meta">
+            <span class="cred-label">Workspace Firm ID</span>
+            <span class="cred-val" id="firmIdValue">—</span>
+          </div>
+          <button type="button" class="btn-mini" id="copyFirmIdBtn">Copy ID</button>
+        </div>
+
+        <div class="cred-row hidden" id="inviteCodeRow">
+          <div class="cred-meta">
+            <span class="cred-label">Invitation Code</span>
+            <span class="cred-val" id="inviteCodeValue">—</span>
+          </div>
+          <button type="button" class="btn-mini" id="copyCodeBtn">Copy Code</button>
+        </div>
+      </div>
+
+      <!-- Primary Deep-Link Launch + Store / APK Actions -->
+      <div class="btn-stack">
+        <a id="btnOpenApp" class="btn btn-primary" href="#">
+          <svg viewBox="0 0 24 24">
+            <path d="M14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7zm5 16H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7z"/>
           </svg>
-          Download App for Android
+          Open in ProntoChat App
         </a>
 
-        <!-- iOS Download Button (Secondary) -->
-        <a id="btnIos" class="btn btn-ios" href="https://apps.apple.com/app/prontochat/id1234567890" target="_blank" rel="noopener noreferrer">
-          <!-- Apple Logo Icon -->
-          <svg class="btn-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 4.17c.66-.81 1.11-1.93.99-3.06-.96.04-2.13.64-2.82 1.45-.6.69-1.12 1.83-.98 2.94 1.07.08 2.15-.52 2.81-1.33z"/>
-          </svg>
-          Download App for iPhone
-        </a>
+        <div class="divider-label">Don't have the app yet?</div>
 
-      </div>
-    </main>
+        <div class="btn-row">
+          <a id="btnAndroid" class="btn btn-secondary" href="https://play.google.com/store/apps/details?id=com.example.pronto_chat" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24">
+              <path d="M3.609 1.814L13.783 12 3.609 22.186A2.22 2.22 0 0 1 3 20.6V3.4c0-.622.22-1.19.609-1.586zM14.97 13.186l2.871 2.87-12.832 7.37c-.38.22-.816.32-1.246.3a2.227 2.227 0 0 1-1.373-.684l12.58-12.58 2.871 2.874-.081.07zm0-2.372L2.39 23.394A2.227 2.227 0 0 1 1 22.021V1.979C1 1.258 1.542.66 2.261.621c.49-.028.979.04 1.349.193l11.36 10zm3.87 2.372l3.753-2.155a2.23 2.23 0 0 0 0-3.862l-3.753-2.155-3.057 3.056 6.81 5.154-3.753 2.962z"/>
+            </svg>
+            Android
+          </a>
 
-    <!-- Trust Footer -->
-    <footer class="trust-footer">
-      <div class="security-badge">
-        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-        </svg>
-        Enterprise Grade Encryption
+          <a id="btnIos" class="btn btn-secondary" href="https://apps.apple.com/app/prontochat/id1234567890" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 4.17c.66-.81 1.11-1.93.99-3.06-.96.04-2.13.64-2.82 1.45-.6.69-1.12 1.83-.98 2.94 1.07.08 2.15-.52 2.81-1.33z"/>
+            </svg>
+            iPhone
+          </a>
+        </div>
       </div>
-      
-      <div class="footer-links">
-        ProntoChat Onboarding Portal
-        <span>Powered by ChottuLink &copy; 2026</span>
-      </div>
-    </footer>
 
+      <!-- Pre-Approval Quick Checker (Powered by /api/onboard action: "check") -->
+      <div class="divider-label">Verify Email Pre-Approval</div>
+      <p class="helper-note" style="margin-top: 0;">
+        Check if your administrator already pre-approved your work email for instant onboarding:
+      </p>
+      <form id="preApprovalForm" class="field-group">
+        <input
+          type="email"
+          id="preApprovalEmail"
+          class="input"
+          placeholder="you@company.com"
+          autocomplete="email"
+          required
+        >
+        <button type="submit" class="btn btn-secondary" id="preApprovalBtn">Check</button>
+      </form>
+      <div id="preApprovalResult" class="notice-box"></div>
+
+      <button type="button" class="link-btn" id="switchFirmBtn">
+        Use a different Firm ID or view Gateway
+      </button>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- MODE 2: PUBLIC WORKSPACE GATEWAY (Visited without ?firmId=)         -->
+    <!-- =================================================================== -->
+    <div id="gatewayView" class="hidden" style="display: flex; flex-direction: column; gap: 16px;">
+      <section class="card">
+        <div class="hero-banner">
+          <img src="/assets/otp_banner_2d.png" alt="ProntoChat Corporate Workspace Security Illustration" onerror="this.parentElement.style.display='none'">
+        </div>
+
+        <div class="eyebrow">
+          <span class="dot"></span>
+          <span>Employee Mobile Onboarding</span>
+        </div>
+
+        <h1>Join Your Organization's Workspace</h1>
+        <p class="subtitle">
+          Scan the QR code shared by your workspace administrator, or enter your Firm ID below to verify your workspace and launch the mobile app.
+        </p>
+
+        <form id="gatewayFirmForm" class="field-group">
+          <input
+            type="text"
+            id="gatewayFirmInput"
+            class="input"
+            placeholder="Enter Workspace Firm ID"
+            autocomplete="off"
+            required
+          >
+          <button type="submit" class="btn btn-primary">Continue</button>
+        </form>
+      </section>
+
+      <section class="card" style="padding: 20px 22px;">
+        <div class="section-title">Setting up a new firm?</div>
+        <p class="subtitle" style="font-size: 0.86rem;">
+          Firm creation, 6-digit email verification, staff CSV onboarding, and theme customization are managed in the <strong>ProntoChat Admin Web Portal</strong>.
+        </p>
+        <p class="helper-note" id="adminPortalHint">
+          Administrators: open your organization's ProntoChat Web Portal URL (<code>/register-firm</code> or <code>/login</code>) on desktop to manage your workspace.
+        </p>
+      </section>
+    </div>
   </div>
 
-  <!-- Smart URL Query Parameter Parser Script -->
-  <script>
-    (function() {
-      // 1. Fetch URL query parameters
-      const urlParams = new URLSearchParams(window.location.search);
-      const firmId = urlParams.get('firmId');
+  <footer>
+    <span>ProntoChat Onboarding &amp; API Bridge</span>
+    <span class="status-pill" id="apiStatusPill" title="Serverless API Health">
+      <span class="dot" id="apiStatusDot"></span>
+      <span id="apiStatusText">Checking API…</span>
+    </span>
+  </footer>
 
-      // 2. Identify elements
+  <script>
+    (function () {
+      const inviteView = document.getElementById('inviteView');
+      const gatewayView = document.getElementById('gatewayView');
+      const modeChip = document.getElementById('modeChip');
+
+      const firmVerifyDot = document.getElementById('firmVerifyDot');
+      const firmVerifyLabel = document.getElementById('firmVerifyLabel');
+      const inviteHeading = document.getElementById('inviteHeading');
+      const inviteSubtitle = document.getElementById('inviteSubtitle');
+      const firmAlertBox = document.getElementById('firmAlertBox');
+
+      const firmIdValue = document.getElementById('firmIdValue');
+      const copyFirmIdBtn = document.getElementById('copyFirmIdBtn');
+      const inviteCodeRow = document.getElementById('inviteCodeRow');
+      const inviteCodeValue = document.getElementById('inviteCodeValue');
+      const copyCodeBtn = document.getElementById('copyCodeBtn');
+
+      const btnOpenApp = document.getElementById('btnOpenApp');
       const btnAndroid = document.getElementById('btnAndroid');
       const btnIos = document.getElementById('btnIos');
-      const firmBadge = document.getElementById('firmBadge');
-      const firmBadgeText = document.getElementById('firmBadgeText');
+      const switchFirmBtn = document.getElementById('switchFirmBtn');
 
-      // 3. Customize behavior based on parameters
-      if (firmId && firmId.trim() !== '') {
-        const cleanFirmId = firmId.trim();
+      const preApprovalForm = document.getElementById('preApprovalForm');
+      const preApprovalEmail = document.getElementById('preApprovalEmail');
+      const preApprovalBtn = document.getElementById('preApprovalBtn');
+      const preApprovalResult = document.getElementById('preApprovalResult');
 
-        // Dynamically append firmId to hrefs
-        // This allows the store app to capture the installation referrer or context parameter
-        const androidUrl = new URL(btnAndroid.href);
-        androidUrl.searchParams.set('firmId', cleanFirmId);
+      const gatewayFirmForm = document.getElementById('gatewayFirmForm');
+      const gatewayFirmInput = document.getElementById('gatewayFirmInput');
+
+      const apiStatusDot = document.getElementById('apiStatusDot');
+      const apiStatusText = document.getElementById('apiStatusText');
+
+      // Extract firmId from ?firmId=... OR /onboard/<firmId>
+      function readInviteParams() {
+        const params = new URLSearchParams(window.location.search);
+        let firmId = (params.get('firmId') || params.get('firm') || '').trim();
+        const code = (params.get('code') || '').trim();
+
+        if (!firmId) {
+          const match = window.location.pathname.match(/^\/onboard\/([^/?#]+)/i);
+          if (match && match[1]) {
+            firmId = decodeURIComponent(match[1]).trim();
+          }
+        }
+        return { firmId, code };
+      }
+
+      // Apply firm brand accent safely with WCAG foreground contrast check
+      function applyBrandColor(hex) {
+        if (!/^#[0-9A-Fa-f]{6}$/.test(hex || '')) return;
+        const r = parseInt(hex.slice(1, 3), 16);
+        const g = parseInt(hex.slice(3, 5), 16);
+        const b = parseInt(hex.slice(5, 7), 16);
+        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        const fg = lum > 0.62 ? '#0F172A' : '#FFFFFF';
+
+        const root = document.documentElement.style;
+        root.setProperty('--accent', hex);
+        root.setProperty('--accent-fg', fg);
+        root.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.16)`);
+        root.setProperty('--accent-glow', `rgba(${r}, ${g}, ${b}, 0.38)`);
+      }
+
+      function copyWithFeedback(text, buttonEl, defaultLabel) {
+        if (!text) return;
+        navigator.clipboard.writeText(text).then(function () {
+          buttonEl.textContent = 'Copied!';
+          setTimeout(function () {
+            buttonEl.textContent = defaultLabel;
+          }, 1800);
+        }).catch(function () {
+          buttonEl.textContent = 'Select & Copy';
+        });
+      }
+
+      function showNotice(el, kind, message) {
+        el.className = 'notice-box show ' + kind;
+        el.textContent = message;
+      }
+
+      let activeFirmId = '';
+
+      async function verifyWorkspace(firmId) {
+        firmVerifyDot.className = 'dot';
+        firmVerifyLabel.textContent = 'Verifying Workspace…';
+        firmAlertBox.className = 'notice-box';
+
+        try {
+          const res = await fetch('/api/admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'verifyFirm', firmId: firmId }),
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+
+          if (data && data.exists) {
+            const firmName = data.name || 'Corporate Workspace';
+            applyBrandColor(data.primaryColor);
+            firmVerifyDot.className = 'dot ok';
+            firmVerifyLabel.textContent = 'Verified Workspace';
+            inviteHeading.textContent = 'Join ' + firmName;
+            document.title = 'Join ' + firmName + ' — ProntoChat';
+          } else if (data && data.suspended) {
+            firmVerifyDot.className = 'dot err';
+            firmVerifyLabel.textContent = 'Workspace Suspended';
+            inviteHeading.textContent = 'Workspace Temporarily Unavailable';
+            showNotice(
+              firmAlertBox,
+              'err',
+              'This workspace is currently suspended. Contact your organization administrator.'
+            );
+          } else {
+            firmVerifyDot.className = 'dot warn';
+            firmVerifyLabel.textContent = 'Unverified Firm ID';
+            inviteHeading.textContent = 'Workspace Not Found';
+            showNotice(
+              firmAlertBox,
+              'warn',
+              'No active workspace matched Firm ID "' + firmId + '". Double-check the ID with your administrator.'
+            );
+          }
+        } catch (_) {
+          firmVerifyDot.className = 'dot';
+          firmVerifyLabel.textContent = 'Workspace Invite';
+          inviteHeading.textContent = 'Join Your Team Workspace';
+        }
+      }
+
+      function enterInviteMode(firmId, code) {
+        activeFirmId = firmId;
+        gatewayView.classList.add('hidden');
+        inviteView.classList.remove('hidden');
+        modeChip.textContent = 'Team Invitation';
+
+        firmIdValue.textContent = firmId;
+        preApprovalResult.className = 'notice-box';
+
+        if (code) {
+          inviteCodeRow.classList.remove('hidden');
+          inviteCodeValue.textContent = code;
+        } else {
+          inviteCodeRow.classList.add('hidden');
+        }
+
+        // Wire custom scheme deep link registered in AndroidManifest.xml (<data android:scheme="prontochat"/>)
+        const deepLinkParams = new URLSearchParams({ firmId: firmId });
+        if (code) deepLinkParams.set('code', code);
+        btnOpenApp.href = 'prontochat://onboard?' + deepLinkParams.toString();
+
+        const androidUrl = new URL('https://play.google.com/store/apps/details?id=com.example.pronto_chat');
+        androidUrl.searchParams.set('firmId', firmId);
         btnAndroid.href = androidUrl.toString();
 
-        const iosUrl = new URL(btnIos.href);
-        iosUrl.searchParams.set('firmId', cleanFirmId);
+        const iosUrl = new URL('https://apps.apple.com/app/prontochat/id1234567890');
+        iosUrl.searchParams.set('firmId', firmId);
         btnIos.href = iosUrl.toString();
 
-        // Update the workspace badge UI to guide user visually
-        // For security, prevent HTML injection by using textContent
-        firmBadgeText.textContent = `Workspace ID: ${cleanFirmId}`;
-        firmBadge.classList.add('visible');
-      } else {
-        // Even without firmId, animate badge into a general secure workspace label
-        firmBadgeText.textContent = 'Corporate Workspace';
-        firmBadge.classList.add('visible');
+        verifyWorkspace(firmId);
       }
+
+      function enterGatewayMode() {
+        activeFirmId = '';
+        applyBrandColor('#3B82F6');
+        inviteView.classList.add('hidden');
+        gatewayView.classList.remove('hidden');
+        modeChip.textContent = 'Workspace Gateway';
+        document.title = 'ProntoChat — Corporate Workspace Gateway';
+      }
+
+      // Wire events
+      copyFirmIdBtn.addEventListener('click', function () {
+        copyWithFeedback(activeFirmId, copyFirmIdBtn, 'Copy ID');
+      });
+
+      copyCodeBtn.addEventListener('click', function () {
+        copyWithFeedback(inviteCodeValue.textContent, copyCodeBtn, 'Copy Code');
+      });
+
+      switchFirmBtn.addEventListener('click', function () {
+        window.history.replaceState({}, '', '/');
+        enterGatewayMode();
+      });
+
+      gatewayFirmForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const entered = (gatewayFirmInput.value || '').trim();
+        if (!entered) return;
+        const nextUrl = '/?firmId=' + encodeURIComponent(entered);
+        window.history.pushState({}, '', nextUrl);
+        enterInviteMode(entered, '');
+      });
+
+      preApprovalForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const email = (preApprovalEmail.value || '').trim();
+        if (!email || !activeFirmId) return;
+
+        preApprovalBtn.disabled = true;
+        preApprovalBtn.textContent = 'Checking…';
+        preApprovalResult.className = 'notice-box';
+
+        try {
+          const res = await fetch('/api/onboard', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'check',
+              firmId: activeFirmId,
+              email: email,
+            }),
+          });
+          const data = await res.json();
+          if (res.ok && data && data.isPreApproved) {
+            const label = data.name
+              ? data.name + (data.jobTitle ? ' (' + data.jobTitle + ')' : '')
+              : email;
+            showNotice(
+              preApprovalResult,
+              'ok',
+              'Pre-approved: ' + label + '. Tap "Open in ProntoChat App" above to claim your workspace account.'
+            );
+          } else {
+            showNotice(
+              preApprovalResult,
+              'warn',
+              'This email is not on the pre-approved list yet. You can still request access inside the app using Firm ID "' + activeFirmId + '", or ask your admin for an invite code.'
+            );
+          }
+        } catch (_) {
+          showNotice(
+            preApprovalResult,
+            'err',
+            'Could not reach the onboarding API yet. Ensure the Vercel API deployment is active.'
+          );
+        } finally {
+          preApprovalBtn.disabled = false;
+          preApprovalBtn.textContent = 'Check';
+        }
+      });
+
+      // Quiet API health check indicator in footer
+      async function checkApiHealth() {
+        try {
+          const res = await fetch('/api/health', { method: 'GET' });
+          if (res.ok) {
+            apiStatusDot.className = 'dot ok';
+            apiStatusText.textContent = 'API Online';
+            return;
+          }
+        } catch (_) {}
+        apiStatusDot.className = 'dot warn';
+        apiStatusText.textContent = 'API Offline (Redeploy Root)';
+      }
+
+      // Initial route dispatch
+      const initial = readInviteParams();
+      if (initial.firmId) {
+        enterInviteMode(initial.firmId, initial.code);
+      } else {
+        enterGatewayMode();
+      }
+      checkApiHealth();
     })();
   </script>
 </body>

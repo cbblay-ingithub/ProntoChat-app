@@ -36,7 +36,11 @@ function initFirebaseAdmin() {
 function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'X-Requested-With, Content-Type, Authorization');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'X-Requested-With, Content-Type, Authorization, Accept, Origin',
+  );
+  res.setHeader('Access-Control-Max-Age', '86400');
 }
 
 async function verifyBearerToken(req, app) {

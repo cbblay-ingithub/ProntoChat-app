@@ -157,7 +157,7 @@ function resolveBannerUrl({ req, primaryColor }) {
     return `https://${host}/assets/otp_banner_2d.png`;
   }
 
-  return 'https://pronto-chat.vercel.app/assets/otp_banner_2d.png';
+  return 'https://bridge-sigma-plum.vercel.app/assets/otp_banner_2d.png';
 }
 
 function buildVerificationEmail({ otp, adminName, firmName, primaryColor, bannerUrl }) {

@@ -42,11 +42,23 @@ module.exports = async (req, res) => {
         return res.status(200).json({ success: true, exists: false });
       }
       const data = firmDoc.data() || {};
+      if (data.status === 'suspended') {
+        return res.status(200).json({
+          success: true,
+          exists: false,
+          suspended: true,
+        });
+      }
+      const rawColor = String(data.primaryColor || data.accentHex || '').trim();
+      const primaryColor = /^#[0-9A-Fa-f]{6}$/.test(rawColor)
+        ? rawColor.toUpperCase()
+        : '#3B82F6';
       return res.status(200).json({
         success: true,
         exists: true,
         firmId: firmDoc.id,
-        name: data.name,
+        name: data.name || 'Corporate Workspace',
+        primaryColor,
       });
     }
 

@@ -12,7 +12,7 @@ class ApiService {
   /// Default Vercel bridge base URL (can be overridden via `--dart-define=API_BASE_URL=...`)
   static String baseUrl = const String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://pronto-chat.vercel.app/api',
+    defaultValue: 'https://bridge-sigma-plum.vercel.app/api',
   );
 
   /// Configure custom API base URL
