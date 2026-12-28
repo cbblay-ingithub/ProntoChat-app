@@ -1,38 +1,22 @@
-const admin = require('firebase-admin');
+const {
+  admin,
+  initFirebaseAdmin,
+  setCorsHeaders,
+  verifyBearerToken,
+} = require('./_firebase');
 
-// Helper to initialize Firebase Admin SDK using environment variables
-function initFirebaseAdmin() {
-  if (admin.apps.length > 0) {
-    return admin.app();
+async function findPreApprovedStaffDoc(db, firmId, cleanEmail) {
+  const col = db.collection('Firms').doc(firmId).collection('PreApprovedStaff');
+  const directDoc = await col.doc(cleanEmail).get();
+  if (directDoc.exists) {
+    return directDoc;
   }
 
-  if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-    const serviceAccount = typeof process.env.FIREBASE_SERVICE_ACCOUNT === 'string'
-      ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
-      : process.env.FIREBASE_SERVICE_ACCOUNT;
-    return admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
-    });
+  const querySnap = await col.where('email', '==', cleanEmail).limit(1).get();
+  if (!querySnap.empty) {
+    return querySnap.docs[0];
   }
-
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'prontochat-3b974';
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY
-    ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n')
-    : undefined;
-
-  if (clientEmail && privateKey) {
-    return admin.initializeApp({
-      credential: admin.credential.cert({
-        projectId,
-        clientEmail,
-        privateKey,
-      }),
-    });
-  }
-
-  // Fallback default initialization
-  return admin.initializeApp({ projectId });
+  return null;
 }
 
 /**
@@ -41,10 +25,7 @@ function initFirebaseAdmin() {
  * Body: { firmId, email, uid (optional), action: "check" | "claim" }
  */
 module.exports = async (req, res) => {
-  // CORS Handling
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  setCorsHeaders(res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -67,53 +48,86 @@ module.exports = async (req, res) => {
       });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = String(email).trim().toLowerCase();
+    const staffDoc = await findPreApprovedStaffDoc(db, firmId, cleanEmail);
 
-    // Check PreApprovedStaff collection for the firm
-    const staffDocRef = db
-      .collection('Firms')
-      .doc(firmId)
-      .collection('PreApprovedStaff')
-      .doc(cleanEmail);
-
-    const staffDoc = await staffDocRef.get();
-
-    if (!staffDoc.exists) {
+    if (!staffDoc) {
       return res.status(200).json({
         success: true,
         isPreApproved: false,
-        message: `Email ${cleanEmail} is not pre-approved for firm ${firmId}.`,
+        message: 'Email is not pre-approved for this firm.',
       });
     }
 
-    const staffData = staffDoc.data();
+    const staffData = staffDoc.data() || {};
 
-    // Action: claim - mark pre-approved invitation as joined
-    if (action === 'claim' && uid) {
-      await staffDocRef.update({
+    if (action === 'claim') {
+      const caller = await verifyBearerToken(req, app);
+      const targetUid = uid || caller.uid;
+      if (caller.uid !== targetUid) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: token UID does not match claimed UID.',
+        });
+      }
+      if (!caller.email || caller.email.trim().toLowerCase() !== cleanEmail) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: authenticated email does not match invitation email.',
+        });
+      }
+
+      const assignedRole = ['admin', 'lead', 'employee'].includes(staffData.role)
+        ? staffData.role
+        : 'employee';
+
+      const batch = db.batch();
+      batch.update(staffDoc.ref, {
         status: 'joined',
-        claimedByUid: uid,
+        claimedByUid: caller.uid,
         claimedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      // Auto-create or approve membership doc in Memberships collection
-      await db.collection('Memberships').doc(uid).set({
-        uid: uid,
-        firmId: firmId,
-        email: cleanEmail,
-        role: 'employee',
-        status: 'approved',
-        jobTitle: staffData.jobTitle || 'Employee',
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        approvedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
+      batch.set(
+        db.collection('Memberships').doc(caller.uid),
+        {
+          uid: caller.uid,
+          firmId,
+          email: cleanEmail,
+          role: assignedRole,
+          status: 'active',
+          ...(staffData.departmentId ? { departmentId: staffData.departmentId } : {}),
+          jobTitle: staffData.jobTitle || 'Employee',
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+          approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+
+      batch.set(
+        db.collection('Firms').doc(firmId).collection('members').doc(caller.uid),
+        {
+          uid: caller.uid,
+          name: staffData.name || caller.name || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          role: assignedRole,
+          status: 'active',
+          ...(staffData.departmentId ? { departmentId: staffData.departmentId } : {}),
+          avatarUrl: '',
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+
+      await batch.commit();
 
       return res.status(200).json({
         success: true,
         isPreApproved: true,
         claimed: true,
-        membershipStatus: 'approved',
-        staffData,
+        membershipStatus: 'active',
       });
     }
 
@@ -125,8 +139,9 @@ module.exports = async (req, res) => {
       jobTitle: staffData.jobTitle,
     });
   } catch (error) {
+    const code = error.statusCode || 500;
     console.error('Serverless onboarding error:', error);
-    return res.status(500).json({
+    return res.status(code).json({
       success: false,
       error: error.message || 'Internal Server Error',
     });

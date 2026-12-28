@@ -1,47 +1,19 @@
-const admin = require('firebase-admin');
-
-function initFirebaseAdmin() {
-  if (admin.apps.length > 0) {
-    return admin.app();
-  }
-
-  if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-    const serviceAccount = typeof process.env.FIREBASE_SERVICE_ACCOUNT === 'string'
-      ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
-      : process.env.FIREBASE_SERVICE_ACCOUNT;
-    return admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
-    });
-  }
-
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'prontochat-3b974';
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY
-    ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n')
-    : undefined;
-
-  if (clientEmail && privateKey) {
-    return admin.initializeApp({
-      credential: admin.credential.cert({
-        projectId,
-        clientEmail,
-        privateKey,
-      }),
-    });
-  }
-
-  return admin.initializeApp({ projectId });
-}
+const {
+  admin,
+  initFirebaseAdmin,
+  setCorsHeaders,
+  verifyBearerToken,
+  assertCallerIsFirmAdmin,
+} = require('./_firebase');
 
 /**
  * Vercel Serverless Function: Administrative Operations
  * POST /api/admin
- * Actions: "approveMember", "rejectMember", "verifyFirm"
+ * Requires Authorization: Bearer <Firebase ID Token>
+ * Actions: "verifyFirm", "updateMemberStatus"
  */
 module.exports = async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  setCorsHeaders(res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -69,23 +41,46 @@ module.exports = async (req, res) => {
       if (!firmDoc.exists) {
         return res.status(200).json({ success: true, exists: false });
       }
-      const data = firmDoc.data();
+      const data = firmDoc.data() || {};
       return res.status(200).json({
         success: true,
         exists: true,
         firmId: firmDoc.id,
         name: data.name,
-        adminId: data.adminId,
-        createdAt: data.createdAt,
       });
     }
 
+    // All state-mutating admin actions require verified Firebase ID token + firm admin check
+    const caller = await verifyBearerToken(req, app);
+    await assertCallerIsFirmAdmin(db, firmId, caller.uid);
+
     if (action === 'updateMemberStatus' && targetUid && status) {
-      // Update Membership doc
-      await db.collection('Memberships').doc(targetUid).update({
-        status: status,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      const allowedStatuses = new Set(['active', 'approved', 'revoked', 'pending']);
+      if (!allowedStatuses.has(status)) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid status '${status}'.`,
+        });
+      }
+
+      const batch = db.batch();
+      batch.set(
+        db.collection('Memberships').doc(targetUid),
+        {
+          status,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+      batch.set(
+        db.collection('Firms').doc(firmId).collection('members').doc(targetUid),
+        {
+          status: status === 'approved' ? 'active' : status,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+      await batch.commit();
 
       return res.status(200).json({
         success: true,
@@ -100,8 +95,9 @@ module.exports = async (req, res) => {
       error: `Unknown action '${action}'.`,
     });
   } catch (error) {
+    const code = error.statusCode || 500;
     console.error('Serverless admin error:', error);
-    return res.status(500).json({
+    return res.status(code).json({
       success: false,
       error: error.message || 'Internal Server Error',
     });

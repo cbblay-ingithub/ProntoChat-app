@@ -803,66 +803,114 @@ class DBService {
     required String adminName,
     required String firmName,
     required String primaryColor,
+    String themeId = 'calm',
   }) async {
     try {
-      final firmId = _db.collection(_firmsCollection).doc().id;
+      final cleanEmail = email.trim().toLowerCase();
+      final cleanAdminName = adminName.trim();
+      final cleanFirmName = firmName.trim();
+
+      // Guard against silently overwriting an active membership for a live firm
+      final existingMembership =
+          await _db.collection(_membershipsCollection).doc(uid).get();
+      if (existingMembership.exists) {
+        final mData = existingMembership.data() ?? {};
+        final prevFirmId = mData['firmId'] as String? ?? '';
+        final prevStatus = (mData['status'] as String? ?? '').toLowerCase();
+        if (prevFirmId.isNotEmpty &&
+            (prevStatus == 'active' ||
+                prevStatus == 'approved' ||
+                prevStatus == 'pending')) {
+          final prevFirm =
+              await _db.collection(_firmsCollection).doc(prevFirmId).get();
+          if (prevFirm.exists) {
+            throw Exception(
+              'This account already belongs to an active workspace. Sign out to register a new firm with a separate email.',
+            );
+          }
+        }
+      }
+
+      final firmRef = _db.collection(_firmsCollection).doc();
+      final firmId = firmRef.id;
       final membershipId = uid;
+      final nowTs = FieldValue.serverTimestamp();
 
       final firmData = {
-        'name': firmName,
+        'name': cleanFirmName,
         'primaryColor': primaryColor,
+        'themeId': themeId,
         'ownerUid': uid,
         'adminId': uid,
         'plan': 'trial',
         'status': 'active',
         'seatLimit': 5,
         'seatCount': 1,
-        'termsAcceptedAt': FieldValue.serverTimestamp(),
-        'createdAt': FieldValue.serverTimestamp(),
+        'showLastSeen': true,
+        'showReadReceipts': true,
+        'notices': {
+          'leadsMayTargetBeyondOwnDepartment': true,
+        },
+        'termsAcceptedAt': nowTs,
+        'createdAt': nowTs,
       };
 
       final userData = {
-        'name': adminName,
-        'nameLower': adminName.toLowerCase(),
-        'email': email,
+        'name': cleanAdminName,
+        'nameLower': cleanAdminName.toLowerCase(),
+        'email': cleanEmail,
         'role': 'super_admin',
         'ownedFirmId': firmId,
         'firmIds': FieldValue.arrayUnion([firmId]),
-        'createdAt': FieldValue.serverTimestamp(),
-        'lastSeen': FieldValue.serverTimestamp(),
+        'createdAt': nowTs,
+        'lastSeen': nowTs,
       };
 
       final membershipData = {
         'uid': uid,
         'firmId': firmId,
+        'email': cleanEmail,
         'status': 'active',
         'role': 'admin',
-        'createdAt': FieldValue.serverTimestamp(),
-        'joinedAt': FieldValue.serverTimestamp(),
-        'approvedAt': FieldValue.serverTimestamp(),
+        'createdAt': nowTs,
+        'joinedAt': nowTs,
+        'approvedAt': nowTs,
       };
 
       final WriteBatch batch = _db.batch();
-      batch.set(_db.collection(_firmsCollection).doc(firmId), firmData);
+      batch.set(firmRef, firmData);
       batch.set(_db.collection(_userCollection).doc(uid), userData, SetOptions(merge: true));
       batch.set(_db.collection(_membershipsCollection).doc(membershipId), membershipData);
 
-      final adminMemberRef = _db
-          .collection(_firmsCollection)
-          .doc(firmId)
-          .collection('members')
-          .doc(uid);
-      batch.set(adminMemberRef, {
-        'name': adminName,
+      batch.set(firmRef.collection('members').doc(uid), {
+        'uid': uid,
+        'name': cleanAdminName,
+        'email': cleanEmail,
         'role': 'admin',
         'status': 'active',
-        'joinedAt': FieldValue.serverTimestamp(),
-        'createdAt': FieldValue.serverTimestamp(),
-        'avatarUrl': 'https://api.dicebear.com/7.x/avataaars/png?seed=${Uri.encodeComponent(adminName)}',
+        'avatarUrl': '',
+        'joinedAt': nowTs,
+        'createdAt': nowTs,
+      });
+
+      batch.set(firmRef.collection('conversations').doc(firmId), {
+        'type': 'general',
+        'name': 'General Team Chat',
+        'lastMessage': '',
+        'createdAt': nowTs,
+        'timestamp': nowTs,
+      });
+
+      batch.set(firmRef.collection('conversations').doc('all_staff'), {
+        'type': 'allStaff',
+        'name': 'All Staff',
+        'lastMessage': '',
+        'createdAt': nowTs,
+        'timestamp': nowTs,
       });
 
       await batch.commit();
-      debugPrint('✅ Firm created with trial plan and admin membership: firmId=$firmId, uid=$uid');
+      debugPrint('✅ Firm created with trial plan, admin membership, and default channels: firmId=$firmId, uid=$uid');
       return firmId;
     } catch (e) {
       debugPrint('❌ Error signing up with firm: $e');

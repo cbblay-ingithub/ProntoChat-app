@@ -159,10 +159,6 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
-        path: '/admin-dashboard',
-        redirect: (context, state) => '/admin/dashboard',
-      ),
-      GoRoute(
         path: '/access-revoked',
         builder: (context, state) => const AccessRevokedScreen(),
       ),

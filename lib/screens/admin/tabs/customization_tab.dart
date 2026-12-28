@@ -2187,10 +2187,26 @@ class _CustomizationTabState extends ConsumerState<CustomizationTab> {
 
     if (doubleConfirm == true) {
       try {
-        await FirebaseFirestore.instance
-            .collection('Firms')
-            .doc(firm.firmId)
-            .delete();
+        final uid = FirebaseAuth.instance.currentUser?.uid;
+        final batch = FirebaseFirestore.instance.batch();
+        batch.delete(
+          FirebaseFirestore.instance.collection('Firms').doc(firm.firmId),
+        );
+        if (uid != null && uid.isNotEmpty) {
+          batch.delete(
+            FirebaseFirestore.instance.collection('Memberships').doc(uid),
+          );
+          batch.set(
+            FirebaseFirestore.instance.collection('Users').doc(uid),
+            {
+              'ownedFirmId': FieldValue.delete(),
+              'firmIds': FieldValue.arrayRemove([firm.firmId]),
+            },
+            SetOptions(merge: true),
+          );
+        }
+        await batch.commit();
+        ref.read(firmNotifierProvider.notifier).clearFirm();
         ChatService.instance.cancelAllSubscriptions();
         await FirebaseAuth.instance.signOut();
         if (mounted && context.mounted) context.go('/register-firm');

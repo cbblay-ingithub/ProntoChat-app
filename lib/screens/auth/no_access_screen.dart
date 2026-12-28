@@ -76,6 +76,23 @@ class NoAccessScreen extends StatelessWidget {
                       runSpacing: 12,
                       alignment: WrapAlignment.center,
                       children: [
+                        if (kIsWeb)
+                          ElevatedButton.icon(
+                            onPressed: () => context.go('/register-firm'),
+                            icon: const Icon(Icons.add_business_outlined, size: 18),
+                            label: const Text('Register a New Firm'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: tokens.primary,
+                              foregroundColor: tokens.onPrimary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
                         if (!kIsWeb)
                           OutlinedButton.icon(
                             onPressed: () => context.go('/join'),
@@ -97,7 +114,7 @@ class NoAccessScreen extends StatelessWidget {
                               ),
                             ),
                           ),
-                        ElevatedButton.icon(
+                        OutlinedButton.icon(
                           onPressed: () async {
                             await FirebaseAuth.instance.signOut();
                             if (context.mounted) {
@@ -106,9 +123,9 @@ class NoAccessScreen extends StatelessWidget {
                           },
                           icon: const Icon(Icons.logout, size: 18),
                           label: const Text('Sign Out'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: tokens.primary,
-                            foregroundColor: tokens.onPrimary,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: tokens.textPrimary,
+                            side: BorderSide(color: tokens.borderStrong),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 20,
                               vertical: 14,
