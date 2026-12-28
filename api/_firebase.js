@@ -6,9 +6,19 @@ function initFirebaseAdmin() {
   }
 
   if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-    const serviceAccount = typeof process.env.FIREBASE_SERVICE_ACCOUNT === 'string'
-      ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
-      : process.env.FIREBASE_SERVICE_ACCOUNT;
+    let serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT;
+    if (typeof serviceAccount === 'string') {
+      const trimmed = serviceAccount.trim();
+      try {
+        serviceAccount = JSON.parse(trimmed);
+      } catch (_) {
+        // Support base64-encoded service account JSON as well
+        serviceAccount = JSON.parse(Buffer.from(trimmed, 'base64').toString('utf8'));
+      }
+    }
+    if (serviceAccount && typeof serviceAccount.private_key === 'string') {
+      serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, '\n');
+    }
     return admin.initializeApp({
       credential: admin.credential.cert(serviceAccount),
     });
@@ -30,7 +40,11 @@ function initFirebaseAdmin() {
     });
   }
 
-  return admin.initializeApp({ projectId });
+  const err = new Error(
+    'Server configuration incomplete: add FIREBASE_SERVICE_ACCOUNT in Vercel Environment Variables (Firebase Console -> Project Settings -> Service Accounts -> Generate new private key).',
+  );
+  err.statusCode = 503;
+  throw err;
 }
 
 function setCorsHeaders(res) {
