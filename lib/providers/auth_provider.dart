@@ -63,6 +63,22 @@ class AuthProvider extends ChangeNotifier {
 
   // ── Auth-state listener (SINGLE SOURCE OF TRUTH) ───────────────────────
   Future<void> _onAuthStateChanged(User? firebaseUser) async {
+    // Fast-path: if the exact same authenticated user emits a background auth/token
+    // update while already initialized, refresh the user reference silently in-place.
+    // Never flip `_isInitializing = true` or force `getIdToken(true)` mid-session,
+    // which previously tore down active Admin/Chat screens and lost scroll/chat state.
+    if (firebaseUser != null &&
+        !_isInitializing &&
+        status == AuthStatus.authenticated &&
+        user?.uid == firebaseUser.uid) {
+      user = firebaseUser;
+      if (_userProfile == null) {
+        await _loadUserProfile(firebaseUser.uid);
+        notifyListeners();
+      }
+      return;
+    }
+
     // Cancel any previous pending completer (e.g., if a new auth event
     // arrives before the previous one finished).
     if (_initializationCompleter != null &&
@@ -77,8 +93,9 @@ class AuthProvider extends ChangeNotifier {
 
     try {
       if (firebaseUser != null) {
-        // 1. Validate/refresh ID token – essential for Firestore permissions
-        await firebaseUser.getIdToken(true); // force refresh
+        // 1. Ensure valid ID token on initial sign-in / cold boot (without forcing a
+        // redundant refresh loop unless token is expired)
+        await firebaseUser.getIdToken();
 
         user = firebaseUser;
         status = AuthStatus.authenticated;
@@ -87,8 +104,10 @@ class AuthProvider extends ChangeNotifier {
         // 2. Load Firestore profile
         await _loadUserProfile(firebaseUser.uid);
 
-        // 3. Update last seen timestamp
-        await DBService.instance.updateLastSeen(firebaseUser.uid);
+        // 3. Update last seen timestamp (best-effort)
+        try {
+          await DBService.instance.updateLastSeen(firebaseUser.uid);
+        } catch (_) {}
 
         debugPrint('[AuthProvider] session active: ${firebaseUser.email}');
       } else {

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../models/firm.dart';
-import '../../pages/home_page.dart';
+import '../../providers/admin/admin_workspace_nav_provider.dart';
 import '../../providers/dashboard/dashboard_providers.dart';
 import '../../providers/firm/providers.dart';
 import '../../services/chat_service.dart';
@@ -68,20 +68,11 @@ class _AdminShellState extends ConsumerState<AdminShell> {
   }
 
   void _openAdminTeamChats(BuildContext context) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => Consumer(
-          builder: (_, chatRef, _) {
-            final chatTheme = chatRef.watch(adminThemeProvider);
-            return Theme(
-              data: chatTheme,
-              child: const HomePage(),
-            );
-          },
-        ),
-      ),
-    );
+    final currentUri = GoRouterState.of(context).uri.toString();
+    ref
+        .read(adminWorkspaceNavProvider.notifier)
+        .recordAdminRoute(currentUri);
+    context.go('/admin/chat');
   }
 
   Future<void> _handleLogout(
@@ -260,14 +251,6 @@ class _AdminShellState extends ConsumerState<AdminShell> {
                 onPressed: () => ref
                     .read(adminThemeControllerProvider.notifier)
                     .setDarkMode(!themeState.isDarkMode),
-              ),
-              IconButton(
-                icon: Icon(
-                  Icons.chat_bubble_outline,
-                  color: tokens.textSecondary,
-                ),
-                tooltip: 'Open Team Chats',
-                onPressed: () => _openAdminTeamChats(themedContext),
               ),
               IconButton(
                 icon: Icon(Icons.logout, color: tokens.danger),
@@ -504,10 +487,10 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           ),
         ),
 
-        // Account Area at Bottom
+        // Account & Persistent Team Chat Entry at Bottom
         Container(
           padding: EdgeInsets.symmetric(
-            horizontal: showLabels ? 12 : 8,
+            horizontal: showLabels ? 10 : 8,
             vertical: 12,
           ),
           decoration: BoxDecoration(
@@ -516,37 +499,16 @@ class _AdminShellState extends ConsumerState<AdminShell> {
             ),
           ),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Tooltip(
-                message: 'Open Team Chats',
-                child: ListTile(
-                  dense: true,
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: showLabels ? 8 : 4),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  leading: Icon(
-                    Icons.chat_bubble_outline,
-                    size: 20,
-                    color: cs.primary,
-                  ),
-                  title: showLabels
-                      ? Text(
-                          'Team Chats',
-                          style: TextStyle(
-                            color: tokens.sidebarFg,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        )
-                      : null,
-                  onTap: () {
-                    if (isDrawer) Navigator.of(context).pop();
-                    _openAdminTeamChats(context);
-                  },
-                ),
+              _buildTeamChatNavEntry(
+                context: context,
+                tokens: tokens,
+                cs: cs,
+                showLabels: showLabels,
+                isDrawer: isDrawer,
               ),
+              const SizedBox(height: 6),
               Tooltip(
                 message: 'Sign Out',
                 child: ListTile(
@@ -578,6 +540,119 @@ class _AdminShellState extends ConsumerState<AdminShell> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildTeamChatNavEntry({
+    required BuildContext context,
+    required ProntoTokens tokens,
+    required ColorScheme cs,
+    required bool showLabels,
+    required bool isDrawer,
+  }) {
+    final unreadCount = ref.watch(adminChatUnreadCountProvider).value ?? 0;
+    final unreadLabel = unreadCount > 99 ? '99+' : '$unreadCount';
+
+    final iconWithBadge = unreadCount > 0 && !showLabels
+        ? Badge(
+            label: Text(
+              unreadLabel,
+              style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800),
+            ),
+            backgroundColor: cs.primary,
+            textColor: cs.onPrimary,
+            child: Icon(
+              Icons.forum_outlined,
+              size: 20,
+              color: cs.primary,
+            ),
+          )
+        : Icon(
+            Icons.forum_outlined,
+            size: 20,
+            color: cs.primary,
+          );
+
+    final entry = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        key: const ValueKey('admin_open_team_chat_entry'),
+        borderRadius: BorderRadius.circular(10),
+        hoverColor: tokens.cardSubtleBg,
+        onTap: () {
+          if (isDrawer) Navigator.of(context).pop();
+          _openAdminTeamChats(context);
+        },
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: showLabels ? 12 : 0,
+            vertical: 10,
+          ),
+          decoration: BoxDecoration(
+            color: cs.primaryContainer.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: cs.primary.withValues(alpha: 0.30),
+              width: 1,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment:
+                showLabels ? MainAxisAlignment.start : MainAxisAlignment.center,
+            children: [
+              iconWithBadge,
+              if (showLabels) ...[
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Text(
+                    'Team Chat',
+                    style: TextStyle(
+                      color: tokens.sidebarFg,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (unreadCount > 0)
+                  Container(
+                    key: const ValueKey('admin_team_chat_unread_badge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cs.primary,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      unreadLabel,
+                      style: TextStyle(
+                        color: cs.onPrimary,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  )
+                else
+                  Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 15,
+                    color: tokens.sidebarMuted,
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+
+    return Tooltip(
+      message: unreadCount > 0
+          ? 'Open Team Chat ($unreadLabel unread)'
+          : 'Open Team Chat',
+      preferBelow: false,
+      child: entry,
     );
   }
 }

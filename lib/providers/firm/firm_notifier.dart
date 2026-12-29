@@ -10,16 +10,34 @@ class FirmNotifier extends StateNotifier<FirmState> {
 
   final DBService dbService;
   StreamSubscription<Firm?>? _firmSubscription;
+  String? _listeningFirmId;
 
   /// Load a firm by ID, set it as current, and attach real-time listener
   /// so brand logo, colors, and metadata updates propagate instantly across the app.
-  Future<void> loadFirm(String firmId) async {
-    state = state.copyWith(isLoading: true, error: null);
+  /// Idempotent when [firmId] is already loaded and actively streaming unless [force] is true.
+  Future<void> loadFirm(String firmId, {bool force = false}) async {
+    if (firmId.isEmpty) return;
+
+    if (!force &&
+        state.currentFirm?.firmId == firmId &&
+        _firmSubscription != null &&
+        _listeningFirmId == firmId) {
+      return;
+    }
+
+    final alreadyHasThisFirm = state.currentFirm?.firmId == firmId;
+    if (!alreadyHasThisFirm) {
+      state = state.copyWith(isLoading: true, error: null);
+    } else if (state.error != null) {
+      state = state.copyWith(error: null);
+    }
 
     try {
       final firm = await dbService.getFirm(firmId);
-      state = state.copyWith(currentFirm: firm, isLoading: false);
-      _listenToFirm(firmId);
+      state = state.copyWith(currentFirm: firm, isLoading: false, error: null);
+      if (_firmSubscription == null || _listeningFirmId != firmId) {
+        _listenToFirm(firmId);
+      }
     } catch (e) {
       state = state.copyWith(
         isLoading: false,
@@ -30,6 +48,7 @@ class FirmNotifier extends StateNotifier<FirmState> {
 
   void _listenToFirm(String firmId) {
     _firmSubscription?.cancel();
+    _listeningFirmId = firmId;
     _firmSubscription = dbService.streamFirm(firmId).listen(
       (updatedFirm) {
         if (updatedFirm != null && mounted) {
@@ -90,6 +109,9 @@ class FirmNotifier extends StateNotifier<FirmState> {
 
   /// Clear the current firm and reset state
   void clearFirm() {
+    _firmSubscription?.cancel();
+    _firmSubscription = null;
+    _listeningFirmId = null;
     state = const FirmState();
   }
 

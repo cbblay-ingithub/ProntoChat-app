@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
+import 'pc_tokens.dart';
 import 'pronto_tokens.dart';
 
 /// Complete resolved theme bundle (Material [ColorScheme], [ProntoTokens], and [ThemeData]).
@@ -595,6 +596,37 @@ class ProntoPaletteEngine {
       displayColor: textPrimary,
     );
 
+    final harmonyPcTokens = PcTokens(
+      canvas: pageBg,
+      surface: cardBg,
+      surfaceSubtle: cardSubtleBg,
+      sidebarBg: sidebarBg,
+      railBg: sidebarBg,
+      border: cardBorder,
+      borderStrong: outline,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      textMuted: textMuted,
+      primary: primary,
+      onPrimary: onPrimary,
+      primarySoft: primaryContainer,
+      primaryBorder: primary.withValues(alpha: 0.30),
+      incomingBubble: cardSubtleBg,
+      incomingBubbleText: textPrimary,
+      outgoingBubble: primary,
+      outgoingBubbleText: onPrimary,
+      online: success,
+      urgentBg: dangerContainer,
+      urgentBorder: danger.withValues(alpha: 0.35),
+      urgentText: danger,
+      projectAccent: tertiary,
+      projectSoft: tertiaryContainer,
+      warningAccent: warning,
+      warningSoft: warningContainer,
+      infoAccent: secondary,
+      infoSoft: secondaryContainer,
+    );
+
     final themeData = ThemeData(
       useMaterial3: true,
       brightness: brightness,
@@ -604,7 +636,7 @@ class ProntoPaletteEngine {
       canvasColor: cardBg,
       cardColor: cardBg,
       dividerColor: cardBorder,
-      extensions: [prontoTokens],
+      extensions: [prontoTokens, harmonyPcTokens],
       appBarTheme: AppBarTheme(
         backgroundColor: cardBg,
         foregroundColor: textPrimary,

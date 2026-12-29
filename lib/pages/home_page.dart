@@ -1,10 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart' as provider;
 
 import '../models/active_chat_selection.dart';
 import '../models/firm.dart';
+import '../providers/admin/admin_workspace_nav_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/firm/providers.dart';
 import '../screens/employee/channel_chat_screen.dart';
@@ -27,7 +29,14 @@ import 'employee/employee_profile_tab.dart';
 /// - Expanded (>= 1080px): 3-Pane Slack/Linear Workspace (Collapsible Rail + Persistent
 ///   Channels/DMs Sidebar + Active Stage, plus optional Colleague Inspector on ultra-wide).
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({super.key});
+  final bool isAdminWebSession;
+  final VoidCallback? onReturnToAdmin;
+
+  const HomePage({
+    super.key,
+    this.isAdminWebSession = false,
+    this.onReturnToAdmin,
+  });
 
   @override
   ConsumerState<HomePage> createState() => _HomePageState();
@@ -35,22 +44,56 @@ class HomePage extends ConsumerStatefulWidget {
 
 class _HomePageState extends ConsumerState<HomePage> {
   /// 0 = Home, 1 = Chats/Messages, 2 = Directory, 3 = Profile, 4 = Mentions (Web/Rail)
-  int _currentIndex = 0;
+  int _localTabIndex = 0;
   bool _railExpanded = false;
   bool _showRightDirectoryInspector = false;
-  ActiveChatSelection? _activeChat;
+  ActiveChatSelection? _localActiveChat;
+
+  int get _currentIndex => widget.isAdminWebSession
+      ? ref.read(adminWorkspaceNavProvider).activeWorkspaceTab
+      : _localTabIndex;
+
+  ActiveChatSelection? get _activeChat => widget.isAdminWebSession
+      ? ref.read(adminWorkspaceNavProvider).activeChat
+      : _localActiveChat;
 
   void _navigateToTab(int index) {
-    if (index >= 0 && index <= 4) {
-      setState(() => _currentIndex = index);
+    if (index < 0 || index > 4) return;
+    if (widget.isAdminWebSession) {
+      ref.read(adminWorkspaceNavProvider.notifier).setWorkspaceTab(index);
+    } else {
+      setState(() => _localTabIndex = index);
     }
   }
 
   void _openChatInline(ActiveChatSelection selection) {
-    setState(() {
-      _activeChat = selection;
-      _currentIndex = 1;
-    });
+    if (widget.isAdminWebSession) {
+      ref.read(adminWorkspaceNavProvider.notifier).setActiveChat(selection);
+    } else {
+      setState(() {
+        _localActiveChat = selection;
+        _localTabIndex = 1;
+      });
+    }
+  }
+
+  void _clearActiveChatSelection() {
+    if (widget.isAdminWebSession) {
+      ref
+          .read(adminWorkspaceNavProvider.notifier)
+          .setActiveChat(null, switchToMessagesTab: false);
+    } else {
+      setState(() => _localActiveChat = null);
+    }
+  }
+
+  void _handleReturnToAdminHub(BuildContext context) {
+    if (widget.onReturnToAdmin != null) {
+      widget.onReturnToAdmin!();
+      return;
+    }
+    final targetRoute = ref.read(adminWorkspaceNavProvider).lastAdminRoute;
+    context.go(targetRoute.isNotEmpty ? targetRoute : '/admin/dashboard');
   }
 
   @override
@@ -77,6 +120,11 @@ class _HomePageState extends ConsumerState<HomePage> {
             : 'alex.morgan@workspace.com';
     final String? userImage =
         auth.currentUserImage.isNotEmpty ? auth.currentUserImage : null;
+
+    if (widget.isAdminWebSession) {
+      // Subscribe so rebuilds happen immediately when persisted admin chat/tab changes
+      ref.watch(adminWorkspaceNavProvider);
+    }
 
     final Firm? activeFirm = ref.watch(currentFirmProvider);
     if (activeFirm == null) {
@@ -190,6 +238,36 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     return Scaffold(
       backgroundColor: tokens.canvas,
+      appBar: widget.isAdminWebSession
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(44),
+              child: Container(
+                color: tokens.railBg,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.centerLeft,
+                child: SafeArea(
+                  bottom: false,
+                  child: TextButton.icon(
+                    key: const ValueKey('admin_return_to_hub_compact_btn'),
+                    onPressed: () => _handleReturnToAdminHub(context),
+                    icon: Icon(
+                      Icons.arrow_back_rounded,
+                      size: 17,
+                      color: tokens.primary,
+                    ),
+                    label: Text(
+                      'Back to Admin Hub',
+                      style: TextStyle(
+                        color: tokens.primary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
       body: IndexedStack(
         index: mobileIndex,
         children: tabs,
@@ -466,7 +544,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             userName: userName,
             selection: _activeChat!,
             canToggleInspector: false,
-            onBackToList: () => setState(() => _activeChat = null),
+            onBackToList: _clearActiveChatSelection,
           );
         }
         return _buildInlineChatStage(
@@ -674,6 +752,63 @@ class _HomePageState extends ConsumerState<HomePage> {
               ),
             ),
             const SizedBox(height: 16),
+            if (widget.isAdminWebSession) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Tooltip(
+                  message: 'Back to Admin Hub',
+                  child: InkWell(
+                    key: const ValueKey('admin_return_to_hub_rail_btn'),
+                    borderRadius: BorderRadius.circular(11),
+                    onTap: () => _handleReturnToAdminHub(context),
+                    child: Container(
+                      height: expanded ? 40 : 44,
+                      padding:
+                          EdgeInsets.symmetric(horizontal: expanded ? 11 : 0),
+                      decoration: BoxDecoration(
+                        color: tokens.primarySoft,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: tokens.primaryBorder,
+                          width: 1,
+                        ),
+                      ),
+                      child: expanded
+                          ? Row(
+                              children: [
+                                Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 18,
+                                  color: tokens.primary,
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    'Admin Hub',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: tokens.primary,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Center(
+                              child: Icon(
+                                Icons.space_dashboard_rounded,
+                                size: 20,
+                                color: tokens.primary,
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Divider(height: 1, color: tokens.border),
             const SizedBox(height: 12),
 

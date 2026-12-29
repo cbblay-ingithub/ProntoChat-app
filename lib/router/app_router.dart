@@ -6,9 +6,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../providers/admin/admin_workspace_nav_provider.dart';
 import '../providers/firm/providers.dart';
 import '../providers/deep_link_provider.dart';
 import '../services/navigation_service.dart';
+import '../theme/admin_theme_provider.dart';
 
 // Screens
 import '../screens/auth/splash_screen.dart';
@@ -32,24 +34,53 @@ import '../screens/admin/tabs/onboarding_tab.dart';
 import '../screens/admin/tabs/notices_groups_tab.dart';
 import '../screens/admin/tabs/customization_tab.dart';
 
-/// Reactive notifier that informs GoRouter whenever auth state or membership state changes.
+/// Reactive notifier that informs GoRouter only when routing-relevant auth
+/// or membership fields (`uid`, `exists`, `firmId`, `role`, `status`) actually change,
+/// preventing spurious route rebuilds during background token refreshes.
 class RouterNotifier extends ChangeNotifier {
   final Ref _ref;
   StreamSubscription<User?>? _authSub;
+  String? _lastUid;
+  String? _lastMembershipSig;
 
   RouterNotifier(this._ref) {
-    // 1. Listen to Firebase Auth changes (login, logout, token refresh)
-    _authSub = FirebaseAuth.instance.authStateChanges().listen((_) {
-      notifyListeners();
+    try {
+      _lastUid = FirebaseAuth.instance.currentUser?.uid;
+    } catch (_) {
+      _lastUid = null;
+    }
+
+    // 1. Listen to Firebase Auth user UID transitions (login / logout)
+    _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+      final nextUid = user?.uid;
+      if (nextUid != _lastUid) {
+        _lastUid = nextUid;
+        notifyListeners();
+      }
     });
 
-    // 2. Listen to membership changes in Riverpod
+    // 2. Listen to membership routing-field changes in Riverpod
     _ref.listen<AsyncValue<DocumentSnapshot<Map<String, dynamic>>?>>(
       myMembershipStreamProvider,
       (previous, next) {
-        notifyListeners();
+        final sig = _signatureFor(next);
+        if (sig != _lastMembershipSig) {
+          _lastMembershipSig = sig;
+          notifyListeners();
+        }
       },
     );
+  }
+
+  static String _signatureFor(
+    AsyncValue<DocumentSnapshot<Map<String, dynamic>>?> asyncDoc,
+  ) {
+    if (asyncDoc.isLoading && asyncDoc.value == null) return 'loading';
+    if (asyncDoc.hasError && asyncDoc.value == null) return 'error';
+    final doc = asyncDoc.value;
+    if (doc == null || !doc.exists) return 'none';
+    final d = doc.data() ?? const <String, dynamic>{};
+    return 'doc:${d['firmId'] ?? ''}:${d['role'] ?? ''}:${d['status'] ?? ''}';
   }
 
   @override
@@ -113,6 +144,18 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/home',
         builder: (context, state) => const HomePage(),
+      ),
+      GoRoute(
+        path: '/admin/chat',
+        builder: (context, state) => Consumer(
+          builder: (context, chatRef, _) {
+            final adminTheme = chatRef.watch(adminThemeProvider);
+            return Theme(
+              data: adminTheme,
+              child: const HomePage(isAdminWebSession: true),
+            );
+          },
+        ),
       ),
       GoRoute(
         path: '/admin-dashboard',
@@ -322,6 +365,23 @@ final goRouterProvider = Provider<GoRouter>((ref) {
       // Guard /admin routes on web for non-admins
       if (path.startsWith('/admin') && role != 'admin' && role != 'super_admin') {
         return '/home';
+      }
+
+      // Route Web Admins entering /home into /admin/chat so theme, back-to-admin
+      // navigation, and preserved conversation state remain unified.
+      if (kIsWeb && (role == 'admin' || role == 'super_admin') && path == '/home') {
+        return '/admin/chat';
+      }
+
+      // Remember the last visited Admin Hub page so "Back to Admin Hub" returns there.
+      if (kIsWeb &&
+          (role == 'admin' || role == 'super_admin') &&
+          path.startsWith('/admin') &&
+          !path.startsWith('/admin/chat')) {
+        final fullRoute = state.uri.toString();
+        Future.microtask(() {
+          ref.read(adminWorkspaceNavProvider.notifier).recordAdminRoute(fullRoute);
+        });
       }
 
       // Backward compatibility redirect for legacy admin dashboard path
