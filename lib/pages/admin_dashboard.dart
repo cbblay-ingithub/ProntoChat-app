@@ -986,7 +986,7 @@ class _AdminDashboardState extends ConsumerState<AdminDashboard> {
   ) {
     final firm = ref.watch(currentFirmProvider);
     final seatCount = firm?.seatCount ?? 1;
-    final seatLimit = firm?.seatLimit ?? 5;
+    final seatLimit = firm?.seatLimit ?? 20;
     final isLimitReached = seatCount >= seatLimit;
 
     return StreamBuilder<List<Map<String, dynamic>>>(

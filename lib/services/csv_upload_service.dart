@@ -40,129 +40,138 @@ class CsvUploadService {
         throw Exception('Selected file is empty or could not be read.');
       }
 
-      // Decode the bytes into a string and strip UTF-8 BOM if present
-      String csvString = utf8.decode(bytes);
-      if (csvString.startsWith('\uFEFF')) {
-        csvString = csvString.substring(1);
-      }
-
-      // Normalize line endings
-      csvString = csvString.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
-      if (csvString.isEmpty) {
-        throw Exception('The CSV file contains no content.');
-      }
-
-      // Auto-detect delimiter: check first line for delimiter (comma, semicolon, tab)
-      final firstLine = csvString.split('\n').first;
-      String delimiter = ',';
-      if (firstLine.contains(';') && !firstLine.contains(',')) {
-        delimiter = ';';
-      } else if (firstLine.contains('\t') && !firstLine.contains(',')) {
-        delimiter = '\t';
-      }
-
-      // Parse the CSV content
-      final List<List<dynamic>> rows = CsvToListConverter(
-        fieldDelimiter: delimiter,
-        eol: '\n',
-        shouldParseNumbers: false,
-      ).convert(csvString);
-
-      if (rows.isEmpty) {
-        throw Exception('No data rows found in the CSV file.');
-      }
-
-      // Identify headers from the first row (Row 0), clean quotes/BOM/whitespace
-      final headers = rows.first
-          .map((h) => h.toString().replaceAll('\uFEFF', '').replaceAll('"', '').trim().toLowerCase())
-          .toList();
-
-      int nameIndex = headers.indexWhere(
-        (h) => h == 'name' || h == 'full name' || h == 'fullname' || h.contains('name'),
-      );
-      int identifierIndex = headers.indexWhere(
-        (h) => h == 'identifier' || h == 'email' || h == 'e-mail' || h.contains('ident') || h.contains('mail'),
-      );
-      int deptIndex = headers.indexWhere(
-        (h) => h == 'department' || h == 'dept' || h.contains('depart'),
-      );
-      int roleIndex = headers.indexWhere(
-        (h) => h == 'role' || h == 'position' || h == 'title',
-      );
-
-      if (nameIndex == -1) nameIndex = 0;
-      if (identifierIndex == -1) {
-        identifierIndex = (headers.length > 1) ? 1 : -1;
-      }
-      if (deptIndex == -1) {
-        deptIndex = (headers.length > 2) ? 2 : -1;
-      }
-      if (roleIndex == -1) {
-        roleIndex = (headers.length > 3) ? 3 : -1;
-      }
-
-      if (nameIndex == -1 || identifierIndex == -1) {
-        throw Exception(
-          'Could not locate required Name and Identifier (Email) columns in CSV headers: ${headers.join(", ")}',
-        );
-      }
-
-      final List<Map<String, dynamic>> staffList = [];
-      final Set<String> seenIdentifiers = {};
-
-      for (int i = 1; i < rows.length; i++) {
-        final row = rows[i];
-        if (row.isEmpty || row.length <= nameIndex || row.length <= identifierIndex) {
-          continue; // Skip malformed or empty rows
-        }
-
-        final String name = row[nameIndex].toString().replaceAll('"', '').trim();
-        final String rawIdentifier = row[identifierIndex].toString().replaceAll('"', '').trim().toLowerCase();
-
-        // Skip blank rows or repeated header
-        if (name.isEmpty || rawIdentifier.isEmpty || rawIdentifier == 'identifier' || rawIdentifier == 'email') {
-          continue;
-        }
-
-        // Validate duplicates within the CSV
-        if (seenIdentifiers.contains(rawIdentifier)) {
-          throw Exception('Duplicate identifier found in CSV: $rawIdentifier at row ${i + 1}');
-        }
-        seenIdentifiers.add(rawIdentifier);
-
-        String department = '';
-        if (deptIndex != -1 && deptIndex < row.length) {
-          department = row[deptIndex].toString().replaceAll('"', '').trim();
-        }
-
-        String rawRole = 'employee';
-        if (roleIndex != -1 && roleIndex < row.length) {
-          final r = row[roleIndex].toString().replaceAll('"', '').trim().toLowerCase();
-          if (r == 'admin' || r == 'lead' || r == 'employee') {
-            rawRole = r;
-          }
-        }
-
-        staffList.add({
-          'name': name,
-          'email': rawIdentifier,
-          'identifier': rawIdentifier,
-          'department': department,
-          'role': rawRole,
-        });
-      }
-
-      if (staffList.isEmpty) {
-        throw Exception(
-          'No valid employee records found in the CSV. Please check the format.',
-        );
-      }
-
-      return staffList;
+      return parseCsvBytes(bytes);
     } catch (e) {
       debugPrint('[CsvUploadService] Error picking and parsing CSV: $e');
       rethrow;
     }
+  }
+
+  /// Parses raw UTF-8 CSV bytes (from either FilePicker or drag-and-drop) into staff maps.
+  List<Map<String, dynamic>> parseCsvBytes(Uint8List bytes) {
+    if (bytes.isEmpty) {
+      throw Exception('Selected file is empty or could not be read.');
+    }
+
+    // Decode the bytes into a string and strip UTF-8 BOM if present
+    String csvString = utf8.decode(bytes, allowMalformed: true);
+    if (csvString.startsWith('\uFEFF')) {
+      csvString = csvString.substring(1);
+    }
+
+    // Normalize line endings
+    csvString = csvString.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+    if (csvString.isEmpty) {
+      throw Exception('The CSV file contains no content.');
+    }
+
+    // Auto-detect delimiter: check first line for delimiter (comma, semicolon, tab)
+    final firstLine = csvString.split('\n').first;
+    String delimiter = ',';
+    if (firstLine.contains(';') && !firstLine.contains(',')) {
+      delimiter = ';';
+    } else if (firstLine.contains('\t') && !firstLine.contains(',')) {
+      delimiter = '\t';
+    }
+
+    // Parse the CSV content
+    final List<List<dynamic>> rows = CsvToListConverter(
+      fieldDelimiter: delimiter,
+      eol: '\n',
+      shouldParseNumbers: false,
+    ).convert(csvString);
+
+    if (rows.isEmpty) {
+      throw Exception('No data rows found in the CSV file.');
+    }
+
+    // Identify headers from the first row (Row 0), clean quotes/BOM/whitespace
+    final headers = rows.first
+        .map((h) => h.toString().replaceAll('\uFEFF', '').replaceAll('"', '').trim().toLowerCase())
+        .toList();
+
+    int nameIndex = headers.indexWhere(
+      (h) => h == 'name' || h == 'full name' || h == 'fullname' || h.contains('name'),
+    );
+    int identifierIndex = headers.indexWhere(
+      (h) => h == 'identifier' || h == 'email' || h == 'e-mail' || h.contains('ident') || h.contains('mail'),
+    );
+    int deptIndex = headers.indexWhere(
+      (h) => h == 'department' || h == 'dept' || h.contains('depart'),
+    );
+    int roleIndex = headers.indexWhere(
+      (h) => h == 'role' || h == 'position' || h == 'title',
+    );
+
+    if (nameIndex == -1) nameIndex = 0;
+    if (identifierIndex == -1) {
+      identifierIndex = (headers.length > 1) ? 1 : -1;
+    }
+    if (deptIndex == -1) {
+      deptIndex = (headers.length > 2) ? 2 : -1;
+    }
+    if (roleIndex == -1) {
+      roleIndex = (headers.length > 3) ? 3 : -1;
+    }
+
+    if (nameIndex == -1 || identifierIndex == -1) {
+      throw Exception(
+        'Could not locate required Name and Identifier (Email) columns in CSV headers: ${headers.join(", ")}',
+      );
+    }
+
+    final List<Map<String, dynamic>> staffList = [];
+    final Set<String> seenIdentifiers = {};
+
+    for (int i = 1; i < rows.length; i++) {
+      final row = rows[i];
+      if (row.isEmpty || row.length <= nameIndex || row.length <= identifierIndex) {
+        continue; // Skip malformed or empty rows
+      }
+
+      final String name = row[nameIndex].toString().replaceAll('"', '').trim();
+      final String rawIdentifier = row[identifierIndex].toString().replaceAll('"', '').trim().toLowerCase();
+
+      // Skip blank rows or repeated header
+      if (name.isEmpty || rawIdentifier.isEmpty || rawIdentifier == 'identifier' || rawIdentifier == 'email') {
+        continue;
+      }
+
+      // Validate duplicates within the CSV
+      if (seenIdentifiers.contains(rawIdentifier)) {
+        throw Exception('Duplicate identifier found in CSV: $rawIdentifier at row ${i + 1}');
+      }
+      seenIdentifiers.add(rawIdentifier);
+
+      String department = '';
+      if (deptIndex != -1 && deptIndex < row.length) {
+        department = row[deptIndex].toString().replaceAll('"', '').trim();
+      }
+
+      String rawRole = 'employee';
+      if (roleIndex != -1 && roleIndex < row.length) {
+        final r = row[roleIndex].toString().replaceAll('"', '').trim().toLowerCase();
+        if (r == 'admin' || r == 'lead' || r == 'employee') {
+          rawRole = r;
+        }
+      }
+
+      staffList.add({
+        'name': name,
+        'email': rawIdentifier,
+        'identifier': rawIdentifier,
+        'department': department,
+        'role': rawRole,
+      });
+    }
+
+    if (staffList.isEmpty) {
+      throw Exception(
+        'No valid employee records found in the CSV. Please check the format.',
+      );
+    }
+
+    return staffList;
   }
 
   /// Batches the upload of pre-approved staff members into Firms/{firmId}/PreApprovedStaff.
@@ -181,7 +190,10 @@ class CsvUploadService {
       
       final data = firmDoc.data()!;
       final int currentSeatCount = (data['seatCount'] as num?)?.toInt() ?? 1;
-      final int seatLimit = (data['seatLimit'] as num?)?.toInt() ?? 5;
+      final String plan = (data['plan'] as String?) ?? 'trial';
+      final int rawSeatLimit = (data['seatLimit'] as num?)?.toInt() ?? 20;
+      final bool upgradeTrialCap = plan == 'trial' && rawSeatLimit < 20;
+      final int seatLimit = upgradeTrialCap ? 20 : rawSeatLimit;
 
       if (currentSeatCount + staffList.length > seatLimit) {
         throw Exception(
@@ -234,9 +246,10 @@ class CsvUploadService {
           });
         }
 
-        // Atomic seatCount increment for this batch chunk
+        // Atomic seatCount increment (and legacy 5->20 trial cap migration) for this batch chunk
         batch.update(firestore.collection('Firms').doc(firmId), {
           'seatCount': FieldValue.increment(chunk.length),
+          if (upgradeTrialCap) 'seatLimit': 20,
         });
 
         await batch.commit();

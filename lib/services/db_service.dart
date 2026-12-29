@@ -844,7 +844,7 @@ class DBService {
         'adminId': uid,
         'plan': 'trial',
         'status': 'active',
-        'seatLimit': 5,
+        'seatLimit': 20,
         'seatCount': 1,
         'showLastSeen': true,
         'showReadReceipts': true,
@@ -940,7 +940,10 @@ class DBService {
       
       final data = firmDoc.data()!;
       final int seatCount = (data['seatCount'] as num?)?.toInt() ?? 1;
-      final int seatLimit = (data['seatLimit'] as num?)?.toInt() ?? 5;
+      final String plan = (data['plan'] as String?) ?? 'trial';
+      final int rawSeatLimit = (data['seatLimit'] as num?)?.toInt() ?? 20;
+      final bool upgradeTrialCap = plan == 'trial' && rawSeatLimit < 20;
+      final int seatLimit = upgradeTrialCap ? 20 : rawSeatLimit;
 
       if (seatCount >= seatLimit) {
         throw Exception('Trial seat limit of $seatLimit seats reached. Cannot add more staff.');
@@ -972,6 +975,7 @@ class DBService {
 
       batch.update(_db.collection(_firmsCollection).doc(firmId), {
         'seatCount': FieldValue.increment(1),
+        if (upgradeTrialCap) 'seatLimit': 20,
       });
 
       await batch.commit();

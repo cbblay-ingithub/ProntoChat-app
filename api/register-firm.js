@@ -674,7 +674,7 @@ async function handler(req, res) {
         adminId: uid,
         plan: 'trial',
         status: 'active',
-        seatLimit: 5,
+        seatLimit: 20,
         seatCount: 1,
         showLastSeen: true,
         showReadReceipts: true,

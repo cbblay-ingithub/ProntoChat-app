@@ -1,4 +1,3 @@
-import 'package:animations/animations.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -303,22 +302,9 @@ class _AdminShellState extends ConsumerState<AdminShell> {
               Expanded(
                 child: Material(
                   color: tokens.pageBg,
-                  child: PageTransitionSwitcher(
-                    duration: const Duration(milliseconds: 280),
-                    transitionBuilder:
-                        (child, primaryAnimation, secondaryAnimation) {
-                      return FadeThroughTransition(
-                        animation: primaryAnimation,
-                        secondaryAnimation: secondaryAnimation,
-                        fillColor: tokens.pageBg,
-                        child: child,
-                      );
-                    },
-                    child: Padding(
-                      key: ValueKey<int>(currentIdx),
-                      padding: const EdgeInsets.only(top: 4),
-                      child: widget.navigationShell,
-                    ),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: widget.navigationShell,
                   ),
                 ),
               ),

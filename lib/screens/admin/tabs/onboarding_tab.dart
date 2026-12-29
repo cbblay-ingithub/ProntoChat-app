@@ -586,21 +586,25 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.badge_outlined, color: activeAccent, size: 20),
-                    const SizedBox(width: 10),
-                    Text(
-                      'CSV Bulk Onboarding Stepper',
-                      style: TextStyle(
-                        color: tokens.textPrimary,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Icon(Icons.badge_outlined, color: activeAccent, size: 20),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          'CSV Bulk Onboarding Stepper',
+                          style: TextStyle(
+                            color: tokens.textPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 IconButton(
                   icon: Icon(Icons.close, color: tokens.textMuted, size: 20),
@@ -610,36 +614,74 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
             ),
             const SizedBox(height: 12),
 
-            Row(
-              children: [
-                _buildStepIndicator(
-                  tokens,
-                  0,
-                  '1. Upload CSV',
-                  _csvStep == 0,
-                  _csvStep > 0,
-                  activeAccent,
-                ),
-                _buildStepDivider(tokens, _csvStep > 0),
-                _buildStepIndicator(
-                  tokens,
-                  1,
-                  '2. Validate & Preview',
-                  _csvStep == 1,
-                  _csvStep > 1,
-                  activeAccent,
-                ),
-                _buildStepDivider(tokens, _csvStep > 1),
-                _buildStepIndicator(
-                  tokens,
-                  2,
-                  '3. Confirm & Issue',
-                  _csvStep == 2,
-                  false,
-                  activeAccent,
-                ),
-              ],
-            ),
+            if (isMobile)
+              Wrap(
+                spacing: 14,
+                runSpacing: 10,
+                children: [
+                  _buildStepIndicator(
+                    tokens,
+                    0,
+                    '1. Upload CSV',
+                    _csvStep == 0,
+                    _csvStep > 0,
+                    activeAccent,
+                  ),
+                  _buildStepIndicator(
+                    tokens,
+                    1,
+                    '2. Validate & Preview',
+                    _csvStep == 1,
+                    _csvStep > 1,
+                    activeAccent,
+                  ),
+                  _buildStepIndicator(
+                    tokens,
+                    2,
+                    '3. Confirm & Issue',
+                    _csvStep == 2,
+                    false,
+                    activeAccent,
+                  ),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  Flexible(
+                    child: _buildStepIndicator(
+                      tokens,
+                      0,
+                      '1. Upload CSV',
+                      _csvStep == 0,
+                      _csvStep > 0,
+                      activeAccent,
+                    ),
+                  ),
+                  _buildStepDivider(tokens, _csvStep > 0),
+                  Flexible(
+                    child: _buildStepIndicator(
+                      tokens,
+                      1,
+                      '2. Validate & Preview',
+                      _csvStep == 1,
+                      _csvStep > 1,
+                      activeAccent,
+                    ),
+                  ),
+                  _buildStepDivider(tokens, _csvStep > 1),
+                  Flexible(
+                    child: _buildStepIndicator(
+                      tokens,
+                      2,
+                      '3. Confirm & Issue',
+                      _csvStep == 2,
+                      false,
+                      activeAccent,
+                    ),
+                  ),
+                ],
+              ),
             const SizedBox(height: 20),
 
             if (_csvErrorMessage != null) ...[
@@ -694,6 +736,7 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
     Color activeAccent,
   ) {
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Container(
           width: 26,
@@ -725,12 +768,15 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          label,
-          style: TextStyle(
-            color: isActive ? tokens.textPrimary : tokens.textSecondary,
-            fontSize: 12,
-            fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+        Flexible(
+          child: Text(
+            label,
+            style: TextStyle(
+              color: isActive ? tokens.textPrimary : tokens.textSecondary,
+              fontSize: 12,
+              fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+            ),
+            overflow: TextOverflow.ellipsis,
           ),
         ),
       ],
@@ -846,7 +892,7 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
   Future<void> _processCsvBytes(Uint8List bytes, Firm firm) async {
     try {
       setState(() => _csvErrorMessage = null);
-      final staffList = await CsvUploadService.instance.pickAndParseCsv();
+      final staffList = CsvUploadService.instance.parseCsvBytes(bytes);
       if (staffList.isNotEmpty) {
         await _validateAndTransitionParsedCsv(staffList, firm);
       }
@@ -899,8 +945,11 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
               '${_csvParsedStaff.length} Employees Parsed from CSV',
@@ -1460,7 +1509,11 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                 'Staff Directory & Access',
@@ -1470,7 +1523,6 @@ class _OnboardingTabState extends ConsumerState<OnboardingTab> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const Spacer(),
               ElevatedButton.icon(
                 onPressed: isLimitReached
                     ? () {

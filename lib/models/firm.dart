@@ -62,6 +62,8 @@ class Firm {
   /// Optional welcome text displayed on the join screen
   final String? welcomeText;
 
+  static const int defaultTrialSeatLimit = 20;
+
   Firm({
     required this.firmId,
     required this.name,
@@ -71,7 +73,7 @@ class Firm {
     String? adminId,
     this.plan = 'trial',
     this.status = 'active',
-    this.seatLimit = 5,
+    this.seatLimit = defaultTrialSeatLimit,
     this.seatCount = 1,
     DateTime? termsAcceptedAt,
     DateTime? createdAt,
@@ -159,7 +161,7 @@ class Firm {
       ownerUid: (json['ownerUid'] ?? json['adminId']) as String? ?? '',
       plan: json['plan'] as String? ?? 'trial',
       status: json['status'] as String? ?? 'active',
-      seatLimit: (json['seatLimit'] as num?)?.toInt() ?? 5,
+      seatLimit: (json['seatLimit'] as num?)?.toInt() ?? defaultTrialSeatLimit,
       seatCount: (json['seatCount'] as num?)?.toInt() ?? 1,
       termsAcceptedAt: json['termsAcceptedAt'] != null
           ? DateTime.tryParse(json['termsAcceptedAt'].toString()) ??
@@ -234,15 +236,23 @@ class Firm {
         ? (noticesMap['leadsMayTargetBeyondOwnDepartment'] as bool? ?? true)
         : true;
 
+    final parsedPlan = data['plan'] as String? ?? 'trial';
+    final rawSeatLimit =
+        (data['seatLimit'] as num?)?.toInt() ?? defaultTrialSeatLimit;
+    final effectiveSeatLimit =
+        (parsedPlan == 'trial' && rawSeatLimit < defaultTrialSeatLimit)
+            ? defaultTrialSeatLimit
+            : rawSeatLimit;
+
     return Firm(
       firmId: doc.id,
       name: data['name'] as String? ?? '',
       primaryColor: data['primaryColor'] as String? ?? '#295CB4',
       themeId: data['themeId'] as String? ?? 'calm',
       ownerUid: (data['ownerUid'] ?? data['adminId']) as String? ?? '',
-      plan: data['plan'] as String? ?? 'trial',
+      plan: parsedPlan,
       status: data['status'] as String? ?? 'active',
-      seatLimit: (data['seatLimit'] as num?)?.toInt() ?? 5,
+      seatLimit: effectiveSeatLimit,
       seatCount: (data['seatCount'] as num?)?.toInt() ?? 1,
       termsAcceptedAt: termsAcceptedAt,
       createdAt: createdAt,
