@@ -104,16 +104,17 @@ final adminWorkspaceNavProvider =
 /// Never queries or reads department channels or non-member messages.
 final adminChatUnreadCountProvider = StreamProvider<int>((ref) {
   final firmId = ref.watch(currentFirmProvider.select((f) => f?.firmId)) ?? '';
-  String uid = '';
-  final authAsync = ref.watch(firebaseUserProvider);
-  uid = authAsync.value?.uid ?? '';
-  if (uid.isEmpty) {
-    try {
-      uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    } catch (_) {
-      uid = '';
-    }
-  }
+  final uid = ref.watch(
+    firebaseUserProvider.select((a) {
+      final fromStream = a.valueOrNull?.uid;
+      if (fromStream != null && fromStream.isNotEmpty) return fromStream;
+      try {
+        return FirebaseAuth.instance.currentUser?.uid ?? '';
+      } catch (_) {
+        return '';
+      }
+    }),
+  );
 
   if (firmId.isEmpty || uid.isEmpty) {
     return Stream<int>.value(0);

@@ -237,7 +237,7 @@ void main() {
     });
 
     testWidgets(
-        'emptyCaughtUp shows You are all caught up and View past notices reveals read notices',
+        'caught-up banner stays non-blocking so read/unpinned notices remain visible',
         (tester) async {
       final readNotice = makeNotice(
         id: 'n1',
@@ -268,11 +268,6 @@ void main() {
       await tester.pump();
 
       expect(find.text("You're all caught up"), findsOneWidget);
-      expect(find.text('View past notices'), findsOneWidget);
-      expect(find.text('Past Policy Update'), findsNothing);
-
-      await tester.tap(find.text('View past notices'));
-      await tester.pump();
       expect(find.text('Past Policy Update'), findsOneWidget);
     });
 

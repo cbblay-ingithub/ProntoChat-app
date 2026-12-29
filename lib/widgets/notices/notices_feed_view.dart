@@ -51,6 +51,8 @@ class NoticeGroupSection {
 }
 
 /// Resolves exactly one [NoticesViewState] from the feed inputs.
+/// Published notices remain visible even when all items are read (`unreadCount == 0`);
+/// the UI surfaces a compact non-blocking caught-up indicator alongside the feed.
 NoticesViewState resolveNoticesViewState({
   required bool isLoading,
   required bool hasError,
@@ -65,11 +67,6 @@ NoticesViewState resolveNoticesViewState({
   if (audienceNotices.isEmpty) return NoticesViewState.emptyNever;
   if (activeFilter != NoticeFilter.all && filteredNotices.isEmpty) {
     return NoticesViewState.emptyFiltered;
-  }
-  if (activeFilter == NoticeFilter.all &&
-      !showPastNotices &&
-      unreadCount == 0) {
-    return NoticesViewState.emptyCaughtUp;
   }
   return NoticesViewState.data;
 }
@@ -132,6 +129,12 @@ List<NoticeGroupSection> groupNoticesForFeed(
       earlier.add(n);
     }
   }
+
+  pinnedOrUrgent.sort(NoticesService.compareNoticesPinnedFirst);
+  today.sort(NoticesService.compareNoticesPinnedFirst);
+  yesterday.sort(NoticesService.compareNoticesPinnedFirst);
+  thisWeek.sort(NoticesService.compareNoticesPinnedFirst);
+  earlier.sort(NoticesService.compareNoticesPinnedFirst);
 
   return [
     if (pinnedOrUrgent.isNotEmpty)
@@ -376,12 +379,14 @@ class _NoticesFeedViewState extends State<NoticesFeedView> {
     final tokens = context.pcTokens;
     final primaryColor = Theme.of(context).colorScheme.primary;
 
-    final filtered = applyNoticeFilter(
-      notices: _notices,
-      filter: _activeFilter,
-      userState: _userState,
-      departmentId: widget.departmentId,
-    );
+    final filtered = List<NoticeModel>.from(
+      applyNoticeFilter(
+        notices: _notices,
+        filter: _activeFilter,
+        userState: _userState,
+        departmentId: widget.departmentId,
+      ),
+    )..sort(NoticesService.compareNoticesPinnedFirst);
     final unreadCount = _notices.where(_userState.isUnread).length;
 
     final viewState = resolveNoticesViewState(
@@ -397,7 +402,8 @@ class _NoticesFeedViewState extends State<NoticesFeedView> {
     final pinnedOrUrgent = _notices
         .where((n) =>
             n.pinned || n.isUrgent || n.priority == NoticePriority.urgent)
-        .toList();
+        .toList()
+      ..sort(NoticesService.compareNoticesPinnedFirst);
     final bool excludeTopPinned = widget.splitPinnedUrgent &&
         _activeFilter == NoticeFilter.all &&
         pinnedOrUrgent.isNotEmpty;
@@ -448,19 +454,59 @@ class _NoticesFeedViewState extends State<NoticesFeedView> {
           onAction: () => setState(() => _activeFilter = NoticeFilter.all),
           tokens: tokens,
         ),
-      NoticesViewState.data => bodyNotices.isEmpty && excludeTopPinned
-          ? _StateMessageCard(
-              icon: Icons.push_pin_outlined,
-              title: 'All active notices are pinned above',
-              message: 'Pinned and urgent notices are highlighted at the top of your feed.',
-              tokens: tokens,
-            )
-          : _buildGroupedList(
-              context: context,
-              tokens: tokens,
-              primaryColor: primaryColor,
-              notices: bodyNotices,
-            ),
+      NoticesViewState.data => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (unreadCount == 0 && _activeFilter == NoticeFilter.all)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: tokens.border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 16,
+                      color: primaryColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        "You're all caught up",
+                        style: TextStyle(
+                          color: tokens.textSecondary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (bodyNotices.isEmpty && excludeTopPinned)
+              _StateMessageCard(
+                icon: Icons.push_pin_outlined,
+                title: 'All active notices are pinned above',
+                message:
+                    'Pinned and urgent notices are highlighted at the top of your feed.',
+                tokens: tokens,
+              )
+            else
+              _buildGroupedList(
+                context: context,
+                tokens: tokens,
+                primaryColor: primaryColor,
+                notices: bodyNotices,
+              ),
+          ],
+        ),
     };
 
     return Column(

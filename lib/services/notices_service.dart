@@ -331,38 +331,50 @@ class NoticesService {
     return keys;
   }
 
-  NoticeFeedSnapshot _mapNoticeFeedSnapshot(
-    QuerySnapshot<Map<String, dynamic>> snapshot, {
+  /// Sorts notices with pinned items first, then newest by [NoticeModel.createdAt].
+  static int compareNoticesPinnedFirst(NoticeModel a, NoticeModel b) {
+    if (a.pinned != b.pinned) {
+      return a.pinned ? -1 : 1;
+    }
+    return b.createdAt.compareTo(a.createdAt);
+  }
+
+  NoticeFeedSnapshot _buildFeedSnapshotFromLists({
+    required Iterable<NoticeModel> candidates,
     required String uid,
     String? departmentId,
     required bool isAdminOrLead,
-    required int limit,
+    required bool isFromCache,
+    required bool hasRawMore,
   }) {
-    final filtered = snapshot.docs
-        .map((d) => NoticeModel.fromFirestore(d))
-        .where((n) => n.isVisibleTo(
-              uid: uid,
-              departmentId: departmentId,
-              isAdminOrLead: isAdminOrLead,
-            ))
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final byId = <String, NoticeModel>{};
+    for (final notice in candidates) {
+      if (notice.isVisibleTo(
+        uid: uid,
+        departmentId: departmentId,
+        isAdminOrLead: isAdminOrLead,
+      )) {
+        byId[notice.id] = notice;
+      }
+    }
+    final filtered = byId.values.toList()..sort(compareNoticesPinnedFirst);
 
     _cachedFeed = filtered;
     _lastFeedFetchTime = DateTime.now();
 
     return NoticeFeedSnapshot(
       notices: filtered,
-      isFromCache: snapshot.metadata.isFromCache,
-      hasRawMore: snapshot.docs.length >= limit,
+      isFromCache: isFromCache,
+      hasRawMore: hasRawMore,
       updatedAt: DateTime.now(),
     );
   }
 
-  /// Single live listener for the employee's audience-scoped notices list.
-  /// Reports cache state via [NoticeFeedSnapshot.isFromCache] and automatically
-  /// falls back to non-indexed / legacy-rule-compatible queries if a composite
-  /// index is missing/building or deployed rules do not yet include `'all'`/`'user:'`.
+  /// Single live listener for the audience-scoped notices list.
+  /// Queries only notices matching the user's [audienceKeys] (`all`, `dept:<id>`,
+  /// `user:<uid>`) across all roles so out-of-audience notices never leak, pairs a
+  /// pinned-only companion listener so older pinned notices are never dropped,
+  /// and falls back to non-indexed / legacy-rule-compatible queries if needed.
   Stream<NoticeFeedSnapshot> streamAudienceNotices({
     required String firmId,
     required String uid,
@@ -370,44 +382,106 @@ class NoticesService {
     int limit = 10,
     bool isAdminOrLead = false,
   }) {
+    if (firmId.isEmpty || uid.isEmpty) {
+      return Stream.value(
+        NoticeFeedSnapshot(
+          notices: const [],
+          isFromCache: false,
+          hasRawMore: false,
+          updatedAt: DateTime.now(),
+        ),
+      );
+    }
+
     late final StreamController<NoticeFeedSnapshot> controller;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? activeSub;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? pinnedSub;
+    List<NoticeModel> latestMain = const [];
+    List<NoticeModel> latestPinned = const [];
+    bool mainHasMore = false;
+    bool mainIsFromCache = false;
+    bool pinnedIsFromCache = false;
+    bool hasMainSnapshot = false;
+
+    void emitMerged() {
+      if (controller.isClosed || !hasMainSnapshot) return;
+      controller.add(
+        _buildFeedSnapshotFromLists(
+          candidates: [...latestMain, ...latestPinned],
+          uid: uid,
+          departmentId: departmentId,
+          isAdminOrLead: isAdminOrLead,
+          isFromCache: mainIsFromCache || pinnedIsFromCache,
+          hasRawMore: mainHasMore,
+        ),
+      );
+    }
+
+    Query<Map<String, dynamic>> buildAudienceQuery(
+      List<String> keys, {
+      required bool withOrderBy,
+      required int rawLimit,
+      bool pinnedOnly = false,
+    }) {
+      Query<Map<String, dynamic>> q = _noticesCol(firmId)
+          .where('status', isEqualTo: 'published');
+      if (pinnedOnly) {
+        q = q.where('pinned', isEqualTo: true);
+      }
+      q = q.where('audienceKeys', arrayContainsAny: keys);
+      if (withOrderBy) {
+        q = q.orderBy('createdAt', descending: true);
+      }
+      return q.limit(rawLimit);
+    }
+
+    void attachPinnedCompanion(List<String> keys) {
+      if (pinnedSub != null) return;
+      pinnedSub = buildAudienceQuery(
+        keys,
+        withOrderBy: false,
+        rawLimit: limit,
+        pinnedOnly: true,
+      ).snapshots(includeMetadataChanges: false).listen(
+        (snapshot) {
+          if (controller.isClosed) return;
+          latestPinned = snapshot.docs
+              .map((d) => NoticeModel.fromFirestore(d))
+              .toList();
+          pinnedIsFromCache = snapshot.metadata.isFromCache;
+          emitMerged();
+        },
+        onError: (err, _) {
+          debugPrint(
+            '[NoticesService] Pinned companion query fallback (non-fatal): $err',
+          );
+        },
+      );
+    }
 
     void attachQuery(
       Query<Map<String, dynamic>> query, {
       required int rawLimit,
       required void Function(Object error, StackTrace st) onQueryError,
+      List<String>? pinnedCompanionKeys,
     }) {
       activeSub?.cancel();
       activeSub = query.snapshots(includeMetadataChanges: true).listen(
         (snapshot) {
           if (controller.isClosed) return;
-          controller.add(
-            _mapNoticeFeedSnapshot(
-              snapshot,
-              uid: uid,
-              departmentId: departmentId,
-              isAdminOrLead: isAdminOrLead,
-              limit: rawLimit,
-            ),
-          );
+          hasMainSnapshot = true;
+          latestMain = snapshot.docs
+              .map((d) => NoticeModel.fromFirestore(d))
+              .toList();
+          mainHasMore = snapshot.docs.length >= rawLimit;
+          mainIsFromCache = snapshot.metadata.isFromCache;
+          emitMerged();
+          if (pinnedCompanionKeys != null && pinnedSub == null) {
+            attachPinnedCompanion(pinnedCompanionKeys);
+          }
         },
         onError: onQueryError,
       );
-    }
-
-    Query<Map<String, dynamic>> buildEmployeeQuery(
-      List<String> keys, {
-      required bool withOrderBy,
-      required int rawLimit,
-    }) {
-      Query<Map<String, dynamic>> q = _noticesCol(firmId)
-          .where('status', isEqualTo: 'published')
-          .where('audienceKeys', arrayContainsAny: keys);
-      if (withOrderBy) {
-        q = q.orderBy('createdAt', descending: true);
-      }
-      return q.limit(rawLimit);
     }
 
     controller = StreamController<NoticeFeedSnapshot>(
@@ -422,7 +496,7 @@ class NoticesService {
 
         void attachLegacyFirmOnlyFallback() {
           attachQuery(
-            buildEmployeeQuery(
+            buildAudienceQuery(
               const ['firm'],
               withOrderBy: false,
               rawLimit: limit * 3,
@@ -438,7 +512,7 @@ class NoticesService {
 
         void attachLegacyFallback() {
           attachQuery(
-            buildEmployeeQuery(
+            buildAudienceQuery(
               legacyKeys,
               withOrderBy: false,
               rawLimit: limit * 3,
@@ -462,7 +536,7 @@ class NoticesService {
 
         void attachNoOrderFallback() {
           attachQuery(
-            buildEmployeeQuery(
+            buildAudienceQuery(
               primaryKeys,
               withOrderBy: false,
               rawLimit: limit * 3,
@@ -483,36 +557,14 @@ class NoticesService {
           );
         }
 
-        if (isAdminOrLead) {
-          final adminQuery = _noticesCol(firmId)
-              .orderBy('createdAt', descending: true)
-              .limit(limit * 2);
-          attachQuery(
-            adminQuery,
-            rawLimit: limit * 2,
-            onQueryError: (err, st) {
-              final lower = err.toString().toLowerCase();
-              if (lower.contains('permission-denied') ||
-                  lower.contains('permission_denied')) {
-                debugPrint(
-                  '[NoticesService] Admin/Lead stream permission-denied (rules likely undeployed), trying legacy audienceKeys: $err',
-                );
-                attachLegacyFallback();
-              } else if (!controller.isClosed) {
-                controller.addError(err, st);
-              }
-            },
-          );
-          return;
-        }
-
         attachQuery(
-          buildEmployeeQuery(
+          buildAudienceQuery(
             primaryKeys,
             withOrderBy: true,
             rawLimit: limit,
           ),
           rawLimit: limit,
+          pinnedCompanionKeys: primaryKeys,
           onQueryError: (err, st) {
             final lower = err.toString().toLowerCase();
             if (lower.contains('failed-precondition') ||
@@ -535,7 +587,9 @@ class NoticesService {
       },
       onCancel: () async {
         await activeSub?.cancel();
+        await pinnedSub?.cancel();
         activeSub = null;
+        pinnedSub = null;
       },
     );
 
@@ -1102,5 +1156,47 @@ class NoticesService {
     await _db.collection('Firms').doc(firmId).update({
       'notices.leadsMayTargetBeyondOwnDepartment': allowed,
     });
+  }
+
+  /// Idempotently patches legacy notice documents readable by the caller
+  /// that are missing `pinned`, `status`, `createdAt`, or `'all'` alongside `'firm'`
+  /// in `audienceKeys` so they remain queryable by all feed queries.
+  Future<int> backfillLegacyNotices(
+    String firmId, {
+    bool dryRun = false,
+  }) async {
+    if (firmId.isEmpty) return 0;
+    final snap = await _noticesCol(firmId).get();
+    var updatedCount = 0;
+    for (final doc in snap.docs) {
+      final data = doc.data();
+      final updates = <String, dynamic>{};
+      if (!data.containsKey('pinned') || data['pinned'] == null) {
+        updates['pinned'] = false;
+      }
+      if (!data.containsKey('status') ||
+          (data['status'] is String && (data['status'] as String).isEmpty)) {
+        updates['status'] = 'published';
+      }
+      if (!data.containsKey('createdAt') || data['createdAt'] == null) {
+        updates['createdAt'] =
+            data['updatedAt'] ?? FieldValue.serverTimestamp();
+      }
+      final rawKeys =
+          (data['audienceKeys'] as List?)?.map((e) => e.toString()).toList() ??
+              <String>[];
+      if (rawKeys.contains('firm') && !rawKeys.contains('all')) {
+        updates['audienceKeys'] = [...rawKeys, 'all'];
+      } else if (rawKeys.isEmpty && data['audienceType'] == 'firm') {
+        updates['audienceKeys'] = ['all', 'firm'];
+      }
+      if (updates.isNotEmpty) {
+        updatedCount++;
+        if (!dryRun) {
+          await doc.reference.update(updates);
+        }
+      }
+    }
+    return updatedCount;
   }
 }

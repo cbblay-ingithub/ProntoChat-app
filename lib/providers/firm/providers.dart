@@ -72,8 +72,12 @@ final firebaseUserProvider = StreamProvider<User?>((ref) {
 
 /// Stream of the current user's membership document
 final myMembershipStreamProvider = StreamProvider<DocumentSnapshot<Map<String, dynamic>>?>((ref) {
-  final user = ref.watch(firebaseUserProvider).value ?? FirebaseAuth.instance.currentUser;
-  if (user == null) {
+  final uid = ref.watch(
+    firebaseUserProvider.select(
+      (a) => a.valueOrNull?.uid ?? FirebaseAuth.instance.currentUser?.uid,
+    ),
+  );
+  if (uid == null || uid.isEmpty) {
     return Stream.value(null);
   }
   
@@ -81,7 +85,7 @@ final myMembershipStreamProvider = StreamProvider<DocumentSnapshot<Map<String, d
   
   final sub = FirebaseFirestore.instance
       .collection('Memberships')
-      .doc(user.uid)
+      .doc(uid)
       .snapshots()
       .listen((doc) async {
         if (doc.exists) {
@@ -91,7 +95,7 @@ final myMembershipStreamProvider = StreamProvider<DocumentSnapshot<Map<String, d
           try {
             final userDoc = await FirebaseFirestore.instance
                 .collection('Users')
-                .doc(user.uid)
+                .doc(uid)
                 .get();
 
             if (userDoc.exists) {
@@ -107,13 +111,13 @@ final myMembershipStreamProvider = StreamProvider<DocumentSnapshot<Map<String, d
                     .collection('Firms')
                     .doc(firmId)
                     .collection('members')
-                    .doc(user.uid)
+                    .doc(uid)
                     .get();
 
                 if (memberDoc.exists) {
                   final mData = memberDoc.data() ?? {};
                   final healedData = <String, dynamic>{
-                    'uid': user.uid,
+                    'uid': uid,
                     'firmId': firmId,
                     'status': mData['status'] ?? 'active',
                     'role': mData['role'] ?? 'employee',
@@ -125,7 +129,7 @@ final myMembershipStreamProvider = StreamProvider<DocumentSnapshot<Map<String, d
                   }
                   await FirebaseFirestore.instance
                       .collection('Memberships')
-                      .doc(user.uid)
+                      .doc(uid)
                       .set(healedData, SetOptions(merge: true));
                   return;
                 }
@@ -134,7 +138,7 @@ final myMembershipStreamProvider = StreamProvider<DocumentSnapshot<Map<String, d
               // Fallback: check if they are adminId of any firm
               final firmsQuery = await FirebaseFirestore.instance
                   .collection('Firms')
-                  .where('adminId', isEqualTo: user.uid)
+                  .where('adminId', isEqualTo: uid)
                   .limit(1)
                   .get();
 
@@ -142,9 +146,9 @@ final myMembershipStreamProvider = StreamProvider<DocumentSnapshot<Map<String, d
                 final fId = firmsQuery.docs.first.id;
                 await FirebaseFirestore.instance
                     .collection('Memberships')
-                    .doc(user.uid)
+                    .doc(uid)
                     .set({
-                  'uid': user.uid,
+                  'uid': uid,
                   'firmId': fId,
                   'status': 'active',
                   'role': 'admin',
