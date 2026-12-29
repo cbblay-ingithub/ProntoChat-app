@@ -13,6 +13,7 @@ import 'package:pronto_chat/models/chat_polish_models.dart';
 import 'package:pronto_chat/models/poll_model.dart';
 import 'package:pronto_chat/models/mention_inbox_item.dart';
 import 'package:pronto_chat/models/media_ref.dart';
+import 'package:pronto_chat/services/admin_metrics_invalidator.dart';
 import 'package:pronto_chat/utils/search_token_util.dart';
 
 class DBService {
@@ -743,6 +744,13 @@ class DBService {
         final String subcollectionStatus = (newStatus == 'approved') ? 'active' : newStatus;
         batch.set(firmMemberRef, {
           'status': subcollectionStatus,
+          if (newStatus == 'approved') ...{
+            'approvedAt': FieldValue.serverTimestamp(),
+            'joinedAt': data['joinedAt'] ?? FieldValue.serverTimestamp(),
+            'revokedAt': FieldValue.delete(),
+          },
+          if (newStatus == 'revoked') 'revokedAt': FieldValue.serverTimestamp(),
+          if (newStatus == 'rejected') 'rejectedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       }
 
@@ -763,6 +771,7 @@ class DBService {
       }
 
       await batch.commit();
+      AdminMetricsInvalidator.bump();
       debugPrint('✅ Membership status updated: membershipId=$membershipId, newStatus=$newStatus');
     } catch (e) {
       debugPrint('❌ Error updating membership status: $e');
@@ -979,6 +988,7 @@ class DBService {
       });
 
       await batch.commit();
+      AdminMetricsInvalidator.bump();
       debugPrint('✅ Pre-approved staff added: $cleanEmail (code: $finalCode, role: ${role.name}, dept: $departmentId, expires: $codeExpiresAt)');
       return finalCode;
     } catch (e) {
@@ -1036,6 +1046,7 @@ class DBService {
       });
 
       await batch.commit();
+      AdminMetricsInvalidator.bump();
       debugPrint('✅ Pre-approved staff removed: $staffDocId');
     } catch (e) {
       debugPrint('❌ Error removing pre-approved staff: $e');
@@ -1324,6 +1335,7 @@ class DBService {
     }
 
     await batch.commit();
+    AdminMetricsInvalidator.bump();
     debugPrint('✅ Department created: ${deptRef.id} with conversation ${convRef.id}');
     return deptRef.id;
   }
@@ -1469,6 +1481,7 @@ class DBService {
         .doc(deptId);
 
     await deptRef.update({'status': 'archived'});
+    AdminMetricsInvalidator.bump();
     debugPrint('✅ Department $deptId archived');
   }
 
@@ -2208,6 +2221,7 @@ class DBService {
     );
 
     await batch.commit();
+    AdminMetricsInvalidator.bump();
     debugPrint('✅ Role for $uid updated to ${newRole.name}');
   }
 
@@ -2247,6 +2261,7 @@ class DBService {
     batch.set(legacyRef, legacyData, SetOptions(merge: true));
 
     await batch.commit();
+    AdminMetricsInvalidator.bump();
     debugPrint('✅ Member $uid department assigned: $departmentId');
   }
 

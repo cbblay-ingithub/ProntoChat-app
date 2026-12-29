@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../models/audit_entry.dart';
+import 'admin_metrics_invalidator.dart';
 import 'db_service.dart';
 
 /// Service managing the minimal append-only audit log:
@@ -87,6 +88,7 @@ class AuditService {
         'targetLabel': targetLabel,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      AdminMetricsInvalidator.bump();
     } catch (e) {
       debugPrint('[AuditService] Non-fatal error writing audit log: $e');
     }

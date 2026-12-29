@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../models/notice_model.dart';
 import '../models/notice_index_model.dart';
 import '../models/media_ref.dart';
+import 'admin_metrics_invalidator.dart';
 
 /// Snapshot emitted by the single live Notices feed listener.
 class NoticeFeedSnapshot {
@@ -198,6 +199,7 @@ class NoticesService {
     // Invalidate local cache so next refresh gets newest notice
     _lastFeedFetchTime = null;
     _cachedFeed = [];
+    AdminMetricsInvalidator.bump();
 
     return noticeRef.id;
   }
@@ -241,6 +243,7 @@ class NoticesService {
 
     await batch.commit();
     _lastFeedFetchTime = null;
+    AdminMetricsInvalidator.bump();
   }
 
   // ── 3. Retract Notice (Author or Admin) ──────────────────────────────────────
@@ -272,6 +275,7 @@ class NoticesService {
 
     await batch.commit();
     _lastFeedFetchTime = null;
+    AdminMetricsInvalidator.bump();
   }
 
   /// Builds the Firestore `arrayContainsAny` key set for an employee (<= 30).

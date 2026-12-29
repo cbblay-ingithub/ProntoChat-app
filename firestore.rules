@@ -364,7 +364,7 @@ service cloud.firestore {
         );
 
         allow update: if isFirmAdmin(firmId) &&
-          request.resource.data.status in ['active', 'revoked'] &&
+          request.resource.data.status in ['active', 'revoked', 'rejected', 'pending'] &&
           request.resource.data.role in ['admin', 'lead', 'employee'] &&
           (!('departmentId' in request.resource.data) ||
            request.auth.uid != memberId ||
@@ -398,7 +398,7 @@ service cloud.firestore {
         allow get: if canAccessFirmConversation(firmId, conversationId);
 
         allow list: if isActiveMember(firmId) && (
-          isFirmAdmin(firmId) ||
+          (isFirmAdmin(firmId) && resource.data.get('type', '') != 'department') ||
           (resource.data.type == 'project' &&
            (('participantIds' in resource.data && request.auth.uid in resource.data.participantIds) ||
             ('members' in resource.data && request.auth.uid in resource.data.members) ||

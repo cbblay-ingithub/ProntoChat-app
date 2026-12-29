@@ -111,23 +111,15 @@ class _SeatUsageMeterState extends State<SeatUsageMeter> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  '${firm.plan.toUpperCase()} Plan Seat Usage',
-                                  style: TextStyle(
-                                    color: tokens.textPrimary,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                    letterSpacing: -0.2,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              _buildTrialDaysPill(tokens),
-                            ],
+                          Text(
+                            '${firm.plan.toUpperCase()} Plan Seat Usage',
+                            style: TextStyle(
+                              color: tokens.textPrimary,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                              letterSpacing: -0.2,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 2),
                           Text(
@@ -193,41 +185,6 @@ class _SeatUsageMeterState extends State<SeatUsageMeter> {
                   ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildTrialDaysPill(ProntoTokens tokens) {
-    return Tooltip(
-      message: 'Trial expiration date not configured for firm',
-      preferBelow: false,
-      waitDuration: const Duration(milliseconds: 300),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: tokens.cardSubtleBg,
-          borderRadius: BorderRadius.circular(DashboardTokens.radiusSm),
-          border: Border.all(color: tokens.cardBorder),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.access_time_rounded,
-              size: 11,
-              color: tokens.textMuted,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              'Expires: –',
-              style: TextStyle(
-                color: tokens.textSecondary,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

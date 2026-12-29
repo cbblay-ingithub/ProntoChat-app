@@ -30,14 +30,29 @@ class DashboardTab extends ConsumerStatefulWidget {
   ConsumerState<DashboardTab> createState() => _DashboardTabState();
 }
 
-class _DashboardTabState extends ConsumerState<DashboardTab> {
+class _DashboardTabState extends ConsumerState<DashboardTab>
+    with WidgetsBindingObserver {
   String? _adminName;
   bool _checklistDismissed = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fetchAdminName();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      ref.read(dashboardMetricsProvider.notifier).onViewFocused();
+    }
   }
 
   Future<void> _fetchAdminName() async {
@@ -82,10 +97,7 @@ class _DashboardTabState extends ConsumerState<DashboardTab> {
     final tokens = context.prontoTokens;
     final cs = Theme.of(context).colorScheme;
     final firm = ref.watch(currentFirmProvider);
-    if (firm == null) {
-      return Center(child: CircularProgressIndicator(color: cs.primary));
-    }
-
+    final firmError = ref.watch(firmErrorProvider);
     final dashboardAsync = ref.watch(dashboardMetricsProvider);
 
     return LayoutBuilder(
@@ -111,13 +123,29 @@ class _DashboardTabState extends ConsumerState<DashboardTab> {
                 constraints: const BoxConstraints(
                   maxWidth: DashboardTokens.maxContentWidth,
                 ),
-                child: dashboardAsync.when(
-                  loading: () => _buildLoadingState(firm, isCompactPadding),
-                  error: (err, _) =>
-                      _buildErrorState(tokens, cs, err.toString()),
-                  data: (bundle) =>
-                      _buildDashboardContent(context, tokens, cs, firm, bundle),
-                ),
+                child: firm == null
+                    ? (dashboardAsync.hasError || firmError != null
+                        ? _buildErrorState(
+                            tokens,
+                            cs,
+                            dashboardAsync.error?.toString() ??
+                                firmError ??
+                                'Workspace context could not be loaded.',
+                          )
+                        : _buildLoadingState(null, isCompactPadding))
+                    : dashboardAsync.when(
+                        loading: () =>
+                            _buildLoadingState(firm, isCompactPadding),
+                        error: (err, _) =>
+                            _buildErrorState(tokens, cs, err.toString()),
+                        data: (bundle) => _buildDashboardContent(
+                          context,
+                          tokens,
+                          cs,
+                          firm,
+                          bundle,
+                        ),
+                      ),
               ),
             ),
           ),
@@ -126,15 +154,18 @@ class _DashboardTabState extends ConsumerState<DashboardTab> {
     );
   }
 
-  Widget _buildLoadingState(Firm firm, bool isCompact) {
+  Widget _buildLoadingState(Firm? firm, bool isCompact) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DashboardHeaderStrip(
-          firm: firm,
-          adminName: _adminName,
-          isRefreshing: true,
-        ),
+        if (firm != null)
+          DashboardHeaderStrip(
+            firm: firm,
+            adminName: _adminName,
+            isRefreshing: true,
+          )
+        else
+          const SkeletonCard(height: 68),
         const SizedBox(height: DashboardTokens.space16),
         if (isCompact) ...[
           const Row(
@@ -219,7 +250,7 @@ class _DashboardTabState extends ConsumerState<DashboardTab> {
             ElevatedButton.icon(
               onPressed: () => ref
                   .read(dashboardMetricsProvider.notifier)
-                  .loadDashboard(force: true),
+                  .refreshDashboard(force: true),
               icon: const Icon(Icons.refresh, size: 16),
               label: const Text('Retry'),
             ),
@@ -1699,7 +1730,7 @@ class _DashboardTabState extends ConsumerState<DashboardTab> {
             ),
             const SizedBox(height: 4),
             Text(
-              '${notices.latestPolicyAckCount} of ${notices.activeMembersCount} active staff acknowledged',
+              '${notices.latestPolicyAckCount} of ${notices.effectivePolicyDenominator} target staff acknowledged',
               style: TextStyle(color: tokens.textMuted, fontSize: 11),
             ),
           ] else ...[

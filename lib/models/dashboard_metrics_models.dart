@@ -1,9 +1,10 @@
-/// Strongly-typed models for all real-data Firestore metrics on the Admin Dashboard.
+// Strongly-typed models for all real-data Firestore metrics on the Admin Dashboard.
 
 class HeadlineKpiData {
   final int totalStaff;
   final int activeStaff;
   final int pendingStaff;
+  final int invitedStaff;
   final int revokedStaff;
   final int activeDelta;
   final int pendingDelta;
@@ -13,6 +14,7 @@ class HeadlineKpiData {
     required this.totalStaff,
     required this.activeStaff,
     required this.pendingStaff,
+    this.invitedStaff = 0,
     required this.revokedStaff,
     required this.activeDelta,
     required this.pendingDelta,
@@ -23,6 +25,7 @@ class HeadlineKpiData {
       : totalStaff = 0,
         activeStaff = 0,
         pendingStaff = 0,
+        invitedStaff = 0,
         revokedStaff = 0,
         activeDelta = 0,
         pendingDelta = 0,
@@ -177,6 +180,7 @@ class NoticesOversightData {
   final double? latestPolicyAckRate;
   final int latestPolicyAckCount;
   final int activeMembersCount;
+  final int? latestPolicyAudienceCount;
 
   const NoticesOversightData({
     required this.publishedCount,
@@ -188,7 +192,13 @@ class NoticesOversightData {
     this.latestPolicyAckRate,
     this.latestPolicyAckCount = 0,
     this.activeMembersCount = 0,
+    this.latestPolicyAudienceCount,
   });
+
+  int get effectivePolicyDenominator =>
+      (latestPolicyAudienceCount != null && latestPolicyAudienceCount! > 0)
+          ? latestPolicyAudienceCount!
+          : activeMembersCount;
 }
 
 class PresenceEngagementData {

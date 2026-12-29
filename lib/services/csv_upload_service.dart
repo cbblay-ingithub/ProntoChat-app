@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'admin_metrics_invalidator.dart';
 
 /// Service class to handle CSV file picking, parsing, and batch uploading
 class CsvUploadService {
@@ -256,6 +257,7 @@ class CsvUploadService {
       }
 
       debugPrint('[CsvUploadService] Successfully uploaded ${staffList.length} pre-approved staff records.');
+      AdminMetricsInvalidator.bump();
     } catch (e) {
       debugPrint('[CsvUploadService] Error uploading pre-approved staff: $e');
       rethrow;

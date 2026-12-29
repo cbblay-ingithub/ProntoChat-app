@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../models/firm.dart';
 import '../../pages/home_page.dart';
+import '../../providers/dashboard/dashboard_providers.dart';
 import '../../providers/firm/providers.dart';
 import '../../services/chat_service.dart';
 import '../../services/snackbar_service.dart';
@@ -61,6 +62,9 @@ class _AdminShellState extends ConsumerState<AdminShell> {
       index,
       initialLocation: index == widget.navigationShell.currentIndex,
     );
+    if (index == 0) {
+      ref.read(dashboardMetricsProvider.notifier).onViewFocused();
+    }
   }
 
   void _openAdminTeamChats(BuildContext context) {
