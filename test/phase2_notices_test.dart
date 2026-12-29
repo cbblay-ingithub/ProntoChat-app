@@ -112,10 +112,10 @@ void main() {
       expect(deptEng.isVisibleTo(uid: 'u1', departmentId: 'sales'), isFalse);
       // Employee changes to Engineering -> sees Engineering notice.
       expect(deptEng.isVisibleTo(uid: 'u1', departmentId: 'eng'), isTrue);
-      // Admin/Lead can read all notices in their firm.
+      // Admin/Lead outside the department audience cannot bypass audienceKeys.
       expect(
         deptEng.isVisibleTo(uid: 'u1', departmentId: 'sales', isAdminOrLead: true),
-        isTrue,
+        isFalse,
       );
     });
 

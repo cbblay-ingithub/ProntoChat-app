@@ -5,6 +5,7 @@ import '../../models/notice_model.dart';
 import '../../screens/notices/notice_detail_screen.dart';
 import '../../services/notices_service.dart';
 import '../../theme/pc_tokens.dart';
+import 'discuss_notice_sheet.dart';
 import 'notice_card.dart';
 
 /// Drives the Notices page exclusively from a single mutually-exclusive state.
@@ -168,6 +169,7 @@ class NoticesFeedView extends StatefulWidget {
   final NoticesStreamFactory? noticesStreamFactory;
   final Stream<NoticeUserState>? userStateStream;
   final ValueChanged<NoticeModel>? onOpenNotice;
+  final ValueChanged<NoticeModel>? onDiscussNotice;
   final NoticesSlotBuilder? aboveFeedBuilder;
   final String? feedSectionTitle;
   final Widget? feedSectionTrailing;
@@ -186,6 +188,7 @@ class NoticesFeedView extends StatefulWidget {
     this.noticesStreamFactory,
     this.userStateStream,
     this.onOpenNotice,
+    this.onDiscussNotice,
     this.aboveFeedBuilder,
     this.feedSectionTitle,
     this.feedSectionTrailing,
@@ -595,6 +598,21 @@ class _NoticesFeedViewState extends State<NoticesFeedView> {
               isUnread: _userState.isUnread(notice),
               primaryColor: primaryColor,
               onTap: () => _openDetail(notice),
+              onDiscuss: () {
+                if (widget.onDiscussNotice != null) {
+                  widget.onDiscussNotice!(notice);
+                  return;
+                }
+                DiscussNoticeSheet.show(
+                  context,
+                  firm: widget.firm,
+                  notice: notice,
+                  currentUid: widget.uid,
+                  currentUserName: widget.userName,
+                  currentUserRole: widget.userRole,
+                  userDepartmentId: widget.departmentId,
+                );
+              },
             ),
             const SizedBox(height: 12),
           ],

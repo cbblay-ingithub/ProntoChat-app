@@ -170,13 +170,15 @@ class NoticeModel {
 
   /// Checks whether [uid] (with optional [departmentId]) belongs to this
   /// notice's audience. Used for defense-in-depth filtering & deep-link guards.
+  /// Strictly enforces audience isolation: [isAdminOrLead] does NOT bypass
+  /// `audienceKeys` (admin governance uses metadata-only `noticeIndex`).
   bool isVisibleTo({
     required String uid,
     String? departmentId,
     bool isAdminOrLead = false,
   }) {
     if (!isPublished || isExpired) return false;
-    if (isAdminOrLead || authorId == uid) return true;
+    if (authorId == uid) return true;
     if (isCompanyWide) return true;
     if (uid.isNotEmpty && audienceKeys.contains('user:$uid')) return true;
     if (departmentId != null &&

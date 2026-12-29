@@ -21,6 +21,32 @@ class NoticeFeedSnapshot {
   });
 }
 
+/// Result emitted by [NoticesService.streamNoticeForReference] for a chat notice card.
+enum NoticeReferenceStatus {
+  available,
+  notAvailableToUser,
+  deletedOrRetracted,
+}
+
+class NoticeReferenceResult {
+  final NoticeReferenceStatus status;
+  final NoticeModel? notice;
+
+  const NoticeReferenceResult._({
+    required this.status,
+    this.notice,
+  });
+
+  const NoticeReferenceResult.available(NoticeModel notice)
+      : this._(status: NoticeReferenceStatus.available, notice: notice);
+
+  const NoticeReferenceResult.notAvailableToUser()
+      : this._(status: NoticeReferenceStatus.notAvailableToUser);
+
+  const NoticeReferenceResult.deletedOrRetracted()
+      : this._(status: NoticeReferenceStatus.deletedOrRetracted);
+}
+
 /// Consolidated per-user read & acknowledgement state stored in one doc:
 /// `Firms/{firmId}/noticeState/{uid}`.
 class NoticeUserState {
@@ -542,6 +568,48 @@ class NoticesService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Live single-doc listener for chat notice reference cards.
+  /// Reflects edits in real time, and safely maps retracted, deleted,
+  /// out-of-audience, and `permission-denied` responses to non-leaking states.
+  Stream<NoticeReferenceResult> streamNoticeForReference({
+    required String firmId,
+    required String noticeId,
+    required String uid,
+    String? departmentId,
+  }) {
+    if (firmId.trim().isEmpty || noticeId.trim().isEmpty) {
+      return Stream.value(const NoticeReferenceResult.deletedOrRetracted());
+    }
+
+    return _noticesCol(firmId)
+        .doc(noticeId)
+        .snapshots()
+        .map((doc) {
+          if (!doc.exists) {
+            return const NoticeReferenceResult.deletedOrRetracted();
+          }
+          final notice = NoticeModel.fromFirestore(doc);
+          if (notice.isRetracted) {
+            return const NoticeReferenceResult.deletedOrRetracted();
+          }
+          if (!notice.isVisibleTo(uid: uid, departmentId: departmentId)) {
+            return const NoticeReferenceResult.notAvailableToUser();
+          }
+          return NoticeReferenceResult.available(notice);
+        })
+        .handleError((Object err, StackTrace _) {
+          // Return non-leaking unauthorized state on permission-denied / index errors
+        })
+        .transform(
+          StreamTransformer<NoticeReferenceResult, NoticeReferenceResult>.fromHandlers(
+            handleData: (data, sink) => sink.add(data),
+            handleError: (error, _, sink) {
+              sink.add(const NoticeReferenceResult.notAvailableToUser());
+            },
+          ),
+        );
   }
 
   // ── 4. Feed Queries (Cache-first with pull-to-refresh & pagination) ──────────

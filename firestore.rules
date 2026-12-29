@@ -186,13 +186,12 @@ service cloud.firestore {
       );
     }
 
-    // Helper to evaluate if caller is an addressed reader, author, or firm admin/lead
+    // Helper to evaluate if caller is an addressed reader or the notice author.
+    // Strictly enforces audience isolation: admins and leads outside the notice's
+    // audienceKeys cannot read full notice bodies (admin governance uses noticeIndex).
     function canReadNotice(firmId, noticeData) {
       return isActiveMember(firmId) && (
         noticeData.authorId == request.auth.uid ||
-        isFirmAdmin(firmId) ||
-        (exists(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/Firms/$(firmId)/members/$(request.auth.uid)).data.get('role', '') == 'lead') ||
         (noticeData.status == 'published' && (
           'all' in noticeData.audienceKeys ||
           'firm' in noticeData.audienceKeys ||
@@ -287,7 +286,12 @@ service cloud.firestore {
           (!('firmId' in get(/databases/$(database)/documents/Conversations/$(conversationId)).data) || 
            isActiveMember(get(/databases/$(database)/documents/Conversations/$(conversationId)).data.firmId)) &&
           (request.resource.data.get('type', 'text') != 'image' ||
-           ('media' in request.resource.data && isValidMediaRef(request.resource.data.media, 'chat')));
+           ('media' in request.resource.data && isValidMediaRef(request.resource.data.media, 'chat'))) &&
+          (!('noticeId' in request.resource.data) ||
+           (request.resource.data.noticeId is string &&
+            request.resource.data.noticeId.size() > 0 &&
+            request.resource.data.noticeId.size() <= 128)) &&
+          !request.resource.data.keys().hasAny(['noticeTitle', 'noticeBody', 'noticeSnapshot']);
         allow update: if isConversationMember(conversationId) &&
           (
             (resource.data.senderId == request.auth.uid &&
@@ -485,6 +489,11 @@ service cloud.firestore {
                 canCreatePoll(firmId, conversationId, get(/databases/$(database)/documents/Firms/$(firmId)/conversations/$(conversationId)).data))))) &&
             (request.resource.data.get('type', 'text') != 'image' ||
              ('media' in request.resource.data && isValidMediaRef(request.resource.data.media, 'chat'))) &&
+            (!('noticeId' in request.resource.data) ||
+             (request.resource.data.noticeId is string &&
+              request.resource.data.noticeId.size() > 0 &&
+              request.resource.data.noticeId.size() <= 128)) &&
+            !request.resource.data.keys().hasAny(['noticeTitle', 'noticeBody', 'noticeSnapshot']) &&
             (!('hasAllMention' in request.resource.data) || request.resource.data.hasAllMention != true ||
              canMentionAll(firmId));
 

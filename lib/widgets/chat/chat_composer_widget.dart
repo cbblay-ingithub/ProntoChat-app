@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../models/chat_message.dart';
+import '../../models/notice_model.dart';
 import '../../models/poll_model.dart';
 import '../../theme/pc_tokens.dart';
+import '../notices/discuss_notice_sheet.dart';
 import 'chat_mention_picker.dart';
 import 'create_poll_sheet.dart';
 import 'image_preview_sheet.dart';
@@ -21,6 +23,10 @@ class ChatComposerWidget extends StatefulWidget {
   final VoidCallback onCancelEdit;
   final ValueChanged<String> onTyping;
   final String currentUid;
+  final String? firmId;
+  final String? userDepartmentId;
+  final NoticeModel? attachedNotice;
+  final ValueChanged<NoticeModel?>? onAttachedNoticeChanged;
   final bool canCreatePoll;
   final ValueChanged<PollModel>? onCreatePoll;
   final Future<void> Function({
@@ -28,6 +34,7 @@ class ChatComposerWidget extends StatefulWidget {
     List<MessageMention>? mentions,
     MessageReplyTo? replyTo,
     String? editMessageId,
+    String? noticeId,
   }) onSendMessage;
   final Future<void> Function({
     required Uint8List bytes,
@@ -50,6 +57,10 @@ class ChatComposerWidget extends StatefulWidget {
     required this.onCancelEdit,
     required this.onTyping,
     this.currentUid = '',
+    this.firmId,
+    this.userDepartmentId,
+    this.attachedNotice,
+    this.onAttachedNoticeChanged,
     this.canCreatePoll = false,
     this.onCreatePoll,
     required this.onSendMessage,
@@ -199,9 +210,11 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
 
   Future<void> _handleSend() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _isSending) return;
+    final attachedNotice = widget.attachedNotice;
+    if ((text.isEmpty && attachedNotice == null) || _isSending) return;
 
     final String? editId = widget.editingMessage?.messageId;
+    final String? noticeId = editId == null ? attachedNotice?.id : null;
     MessageReplyTo? replyTo;
     if (widget.replyingTo != null) {
       replyTo = MessageReplyTo(
@@ -295,9 +308,11 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
         mentions: mentionsToSend,
         replyTo: replyTo,
         editMessageId: editId,
+        noticeId: noticeId,
       );
       if (widget.replyingTo != null) widget.onCancelReply();
       if (widget.editingMessage != null) widget.onCancelEdit();
+      if (noticeId != null) widget.onAttachedNoticeChanged?.call(null);
     } catch (e) {
       _controller.text = text;
       if (mounted) {
@@ -448,6 +463,58 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
                       ],
                     ),
                   ),
+                if (widget.attachedNotice != null &&
+                    widget.editingMessage == null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    color: tokens.primarySoft,
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.campaign_rounded,
+                          size: 16,
+                          color: tokens.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Attached notice',
+                                style: TextStyle(
+                                  color: tokens.primary,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                widget.attachedNotice!.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.textPrimary,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: tokens.textMuted,
+                          ),
+                          onPressed: () =>
+                              widget.onAttachedNoticeChanged?.call(null),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
+                    ),
+                  ),
                 Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -518,16 +585,24 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
                                 widget.editingMessage != null
                                     ? Icons.check_circle_rounded
                                     : Icons.send_rounded,
-                                color: _hasText
+                                color: (_hasText ||
+                                        (widget.attachedNotice != null &&
+                                            widget.editingMessage == null))
                                     ? (widget.editingMessage != null
                                         ? tokens.online
                                         : widget.primaryColor)
                                     : tokens.textMuted.withValues(alpha: 0.42),
                               ),
-                              onPressed: _hasText ? _handleSend : null,
+                              onPressed: (_hasText ||
+                                      (widget.attachedNotice != null &&
+                                          widget.editingMessage == null))
+                                  ? _handleSend
+                                  : null,
                               tooltip: widget.editingMessage != null
                                   ? 'Save Edit'
-                                  : (_hasText ? 'Send' : 'Type a message'),
+                                  : ((_hasText || widget.attachedNotice != null)
+                                      ? 'Send'
+                                      : 'Type a message'),
                             ),
                     ],
                   ),
@@ -672,6 +747,45 @@ class _ChatComposerWidgetState extends State<ChatComposerWidget> {
                   _pickAndPreviewImage(context, ImageSource.camera);
                 },
               ),
+              if (widget.firmId != null && widget.firmId!.isNotEmpty)
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: tokens.primarySoft,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.campaign_rounded,
+                      color: tokens.primary,
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    'Attach Notice',
+                    style: TextStyle(
+                      color: tokens.textPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Reference an announcement or policy in chat',
+                    style: TextStyle(color: tokens.textMuted, fontSize: 12),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    AttachNoticePickerSheet.show(
+                      context,
+                      firmId: widget.firmId!,
+                      uid: widget.currentUid,
+                      departmentId: widget.userDepartmentId,
+                      onSelectNotice: (n) {
+                        widget.onAttachedNoticeChanged?.call(n);
+                        _focusNode.requestFocus();
+                      },
+                    );
+                  },
+                ),
               if (widget.canCreatePoll && widget.onCreatePoll != null)
                 ListTile(
                   leading: Container(

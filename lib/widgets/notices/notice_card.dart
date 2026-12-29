@@ -11,6 +11,7 @@ class NoticeCard extends StatelessWidget {
   final bool? isUnread;
   final Color primaryColor;
   final VoidCallback onTap;
+  final VoidCallback? onDiscuss;
 
   const NoticeCard({
     super.key,
@@ -19,6 +20,7 @@ class NoticeCard extends StatelessWidget {
     this.isUnread,
     required this.primaryColor,
     required this.onTap,
+    this.onDiscuss,
   });
 
   String _formatRelativeTime(DateTime dt) {
@@ -303,6 +305,43 @@ class NoticeCard extends StatelessWidget {
                             color: tokens.textMuted,
                             fontSize: 10.5,
                             fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                      if (onDiscuss != null) ...[
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: onDiscuss,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.primarySoft,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: tokens.primaryBorder),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.forum_outlined,
+                                  size: 12.5,
+                                  color: tokens.primary,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Discuss in chat',
+                                  style: TextStyle(
+                                    color: tokens.primary,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],

@@ -305,6 +305,7 @@ class DBService {
     int? duration,
     int? size,
     MediaRef? media,
+    String? noticeId,
   }) async {
     try {
       // ── Build message payload ─────────────────────────────────────────────
@@ -321,6 +322,10 @@ class DBService {
 
       if (media != null) {
         messageData['media'] = media.toMap();
+      }
+
+      if (noticeId != null && noticeId.trim().isNotEmpty) {
+        messageData['noticeId'] = noticeId.trim();
       }
 
       if (mentions != null && mentions.isNotEmpty) {
@@ -340,14 +345,16 @@ class DBService {
       if (size != null) messageData['size'] = size;
 
       // ── Human-readable preview for the conversation list ──────────────────
-      final String preview = switch (type) {
-        'text' => content,
-        'image' => content.isNotEmpty ? '📷 $content' : '📷  Photo',
-        'video' => '🎥  Video',
-        'audio' => '🎤  Voice note',
-        'location' => '📍  Location',
-        _ => 'New message',
-      };
+      final String preview = (noticeId != null && noticeId.trim().isNotEmpty && content.trim().isEmpty)
+          ? '📌 Shared a notice'
+          : switch (type) {
+              'text' => content,
+              'image' => content.isNotEmpty ? '📷 $content' : '📷  Photo',
+              'video' => '🎥  Video',
+              'audio' => '🎤  Voice note',
+              'location' => '📍  Location',
+              _ => 'New message',
+            };
 
       // ── Atomic batch: writes message, master preview, user previews, mentions ──
       final WriteBatch batch = _db.batch();
@@ -1648,8 +1655,10 @@ class DBService {
     MessageReplyTo? replyTo,
     String type = 'text',
     MediaRef? media,
+    String? noticeId,
   }) async {
     final msgId = 'msg_${DateTime.now().millisecondsSinceEpoch}';
+    final cleanNoticeId = noticeId?.trim();
     final chatMsg = ChatMessage(
       messageId: msgId,
       senderId: senderId,
@@ -1660,6 +1669,9 @@ class DBService {
       mentions: mentions ?? const [],
       replyTo: replyTo,
       media: media,
+      noticeId: (cleanNoticeId != null && cleanNoticeId.isNotEmpty)
+          ? cleanNoticeId
+          : null,
     );
 
     final WriteBatch batch = _db.batch();
@@ -1679,7 +1691,9 @@ class DBService {
 
     final preview = type == 'image'
         ? (text.isNotEmpty ? '📷 $text' : '📷  Photo')
-        : text;
+        : ((cleanNoticeId != null && cleanNoticeId.isNotEmpty && text.trim().isEmpty)
+            ? '📌 Shared a notice'
+            : text);
 
     batch.set(msgRef, chatMsg.toMap());
     batch.update(convRef, {
@@ -1788,8 +1802,10 @@ class DBService {
     MessageReplyTo? replyTo,
     String type = 'text',
     MediaRef? media,
+    String? noticeId,
   }) async {
     final msgId = 'msg_${DateTime.now().millisecondsSinceEpoch}';
+    final cleanNoticeId = noticeId?.trim();
     final chatMsg = ChatMessage(
       messageId: msgId,
       senderId: senderId,
@@ -1800,6 +1816,9 @@ class DBService {
       mentions: mentions ?? const [],
       replyTo: replyTo,
       media: media,
+      noticeId: (cleanNoticeId != null && cleanNoticeId.isNotEmpty)
+          ? cleanNoticeId
+          : null,
     );
 
     final WriteBatch batch = _db.batch();
@@ -1819,7 +1838,9 @@ class DBService {
 
     final preview = type == 'image'
         ? (text.isNotEmpty ? '📷 $text' : '📷  Photo')
-        : text;
+        : ((cleanNoticeId != null && cleanNoticeId.isNotEmpty && text.trim().isEmpty)
+            ? '📌 Shared a notice'
+            : text);
 
     batch.set(msgRef, chatMsg.toMap());
     batch.set(convRef, {
@@ -2051,8 +2072,10 @@ class DBService {
     MessageReplyTo? replyTo,
     String type = 'text',
     MediaRef? media,
+    String? noticeId,
   }) async {
     final msgId = 'msg_${DateTime.now().millisecondsSinceEpoch}';
+    final cleanNoticeId = noticeId?.trim();
     final chatMsg = ChatMessage(
       messageId: msgId,
       senderId: senderId,
@@ -2063,6 +2086,9 @@ class DBService {
       mentions: mentions ?? const [],
       replyTo: replyTo,
       media: media,
+      noticeId: (cleanNoticeId != null && cleanNoticeId.isNotEmpty)
+          ? cleanNoticeId
+          : null,
     );
 
     final WriteBatch batch = _db.batch();
@@ -2082,7 +2108,9 @@ class DBService {
 
     final preview = type == 'image'
         ? (text.isNotEmpty ? '📷 $text' : '📷  Photo')
-        : text;
+        : ((cleanNoticeId != null && cleanNoticeId.isNotEmpty && text.trim().isEmpty)
+            ? '📌 Shared a notice'
+            : text);
 
     batch.set(msgRef, chatMsg.toMap());
     batch.update(convRef, {

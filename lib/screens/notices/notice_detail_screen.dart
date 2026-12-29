@@ -3,12 +3,11 @@ import 'package:flutter/services.dart';
 import '../../models/firm.dart';
 import '../../models/notice_model.dart';
 import '../../services/notices_service.dart';
-import '../../services/db_service.dart';
 import '../../theme/pc_tokens.dart';
 import '../../widgets/common/pc_avatar.dart';
+import '../../widgets/notices/discuss_notice_sheet.dart';
 import '../../widgets/notices/notice_image_carousel.dart';
 import '../../widgets/notices/notice_reactions_widget.dart';
-import '../../screens/employee/channel_chat_screen.dart';
 import '../../pages/convo_page.dart';
 import 'notice_composer_screen.dart';
 
@@ -401,39 +400,21 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
   }
 
   Future<void> _handleDiscuss() async {
-    final userDept = widget.userDepartmentId;
-    if (userDept == null) return;
-
-    try {
-      final deptDoc =
-          await DBService.instance.getDepartment(widget.firmId, userDept);
-      final convId = deptDoc?.conversationId;
-      if (convId != null && mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ChannelChatScreen(
-              channelType: ChannelType.department,
-              firmId: widget.firmId,
-              conversationId: convId,
-              title: deptDoc?.name ?? 'Department Chat',
-              uid: widget.currentUid,
-              userName: widget.currentUserName,
-              departmentId: userDept,
-            ),
-          ),
+    final targetFirm = widget.firm ??
+        Firm(
+          firmId: widget.firmId,
+          name: 'Workspace',
+          primaryColor: '#2563EB',
         );
-      }
-    } catch (e) {
-      debugPrint('[NoticeDetail] Error opening department discussion: $e');
-    }
-  }
-
-  bool get _canDiscussInDepartment {
-    final dept = widget.userDepartmentId;
-    if (dept == null) return false;
-    return _notice.audienceKeys.length == 1 &&
-        _notice.audienceKeys.first == 'dept:$dept';
+    await DiscussNoticeSheet.show(
+      context,
+      firm: targetFirm,
+      notice: _notice,
+      currentUid: widget.currentUid,
+      currentUserName: widget.currentUserName,
+      currentUserRole: widget.currentUserRole,
+      userDepartmentId: widget.userDepartmentId,
+    );
   }
 
   @override
@@ -838,9 +819,8 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                   onPressed: _handleMessagePoster,
                 ),
               ),
-            if (!isAuthor && _canDiscussInDepartment)
-              const SizedBox(width: 10),
-            if (_canDiscussInDepartment)
+            if (!isAuthor && _notice.isPublished) const SizedBox(width: 10),
+            if (_notice.isPublished)
               Expanded(
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
@@ -853,7 +833,7 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                   ),
                   icon: const Icon(Icons.forum_outlined, size: 17),
                   label: const Text(
-                    'Discuss in Team',
+                    'Discuss in chat',
                     style: TextStyle(fontSize: 13),
                   ),
                   onPressed: _handleDiscuss,

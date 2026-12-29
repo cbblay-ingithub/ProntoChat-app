@@ -18,6 +18,7 @@ import '../../services/urgent_notice_notifier_service.dart';
 import '../../theme/pc_tokens.dart';
 import '../../widgets/chat/unified_chat_view.dart';
 import '../../widgets/common/pc_logo.dart';
+import '../../widgets/notices/discuss_notice_sheet.dart';
 import '../../widgets/notices/notice_card.dart';
 import '../../widgets/notices/notices_feed_view.dart';
 import '../search_page.dart';
@@ -360,6 +361,18 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
                     noticesStreamFactory: widget.noticesStreamFactory,
                     userStateStream: widget.noticeUserStateStream,
                     onOpenNotice: _openNoticeDetail,
+                    onDiscussNotice: (notice) {
+                      DiscussNoticeSheet.show(
+                        context,
+                        firm: widget.firm,
+                        notice: notice,
+                        currentUid: widget.uid,
+                        currentUserName: widget.userName,
+                        currentUserRole: _myMembership?.role.name ?? 'employee',
+                        userDepartmentId: _myMembership?.departmentId,
+                        onOpenInlineChat: widget.onOpenChat,
+                      );
+                    },
                     aboveFeedBuilder: (ctx, pinnedOrUrgent, userState, unreadCount) {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -641,6 +654,18 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
             isUnread: userState.isUnread(notice),
             primaryColor: primaryColor,
             onTap: () => _openNoticeDetail(notice),
+            onDiscuss: () {
+              DiscussNoticeSheet.show(
+                context,
+                firm: widget.firm,
+                notice: notice,
+                currentUid: widget.uid,
+                currentUserName: widget.userName,
+                currentUserRole: _myMembership?.role.name ?? 'employee',
+                userDepartmentId: _myMembership?.departmentId,
+                onOpenInlineChat: widget.onOpenChat,
+              );
+            },
           ),
           const SizedBox(height: 10),
         ],

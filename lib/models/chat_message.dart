@@ -89,6 +89,7 @@ class ChatMessage {
   final PollModel? poll;
   final MediaRef? media;
   final Map<String, String> reactions;
+  final String? noticeId;
 
   ChatMessage({
     required this.messageId,
@@ -108,6 +109,7 @@ class ChatMessage {
     this.poll,
     this.media,
     this.reactions = const {},
+    this.noticeId,
   });
 
   /// Factory constructor to parse Firestore document into ChatMessage
@@ -180,6 +182,7 @@ class ChatMessage {
 
     // Handles both text and content fields for full backward compatibility
     final rawText = (map['text'] ?? map['content'] ?? '') as String;
+    final rawNoticeId = (map['noticeId'] as String?)?.trim();
 
     return ChatMessage(
       messageId: id,
@@ -197,6 +200,7 @@ class ChatMessage {
       poll: parsedPoll,
       media: parsedMedia,
       reactions: parsedReactions,
+      noticeId: (rawNoticeId != null && rawNoticeId.isNotEmpty) ? rawNoticeId : null,
     );
   }
 
@@ -248,6 +252,10 @@ class ChatMessage {
       map['reactions'] = reactions;
     }
 
+    if (noticeId != null && noticeId!.isNotEmpty) {
+      map['noticeId'] = noticeId;
+    }
+
     return map;
   }
 
@@ -269,6 +277,7 @@ class ChatMessage {
     PollModel? poll,
     MediaRef? media,
     Map<String, String>? reactions,
+    String? noticeId,
   }) {
     return ChatMessage(
       messageId: messageId ?? this.messageId,
@@ -288,6 +297,7 @@ class ChatMessage {
       poll: poll ?? this.poll,
       media: media ?? this.media,
       reactions: reactions ?? this.reactions,
+      noticeId: noticeId ?? this.noticeId,
     );
   }
 }

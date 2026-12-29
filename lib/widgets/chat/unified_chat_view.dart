@@ -2,16 +2,19 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/chat_message.dart';
 import '../../models/chat_polish_models.dart';
 import '../../models/firm.dart';
 import '../../models/media_ref.dart';
+import '../../models/notice_model.dart';
 import '../../models/poll_model.dart';
 import '../../services/db_service.dart';
 import '../../services/media_service.dart';
 import '../../services/snackbar_service.dart';
 import '../../theme/pc_tokens.dart';
 import '../common/pc_avatar.dart';
+import '../notices/discuss_notice_sheet.dart';
 import 'chat_composer_widget.dart';
 import 'chat_date_divider.dart';
 import 'chat_search_sheet.dart';
@@ -80,6 +83,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
 
   ChatMessage? _replyingTo;
   ChatMessage? _editingMessage;
+  NoticeModel? _attachedNotice;
 
   final List<ChatMessage> _olderMessages = [];
   DocumentSnapshot? _lastVisibleDoc;
@@ -132,6 +136,21 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
     _initStreams();
     _loadParticipants();
     _markReadOnOpen();
+    _consumePendingNotice();
+  }
+
+  void _consumePendingNotice() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        final container = ProviderScope.containerOf(context, listen: false);
+        final pending = container.read(pendingDiscussNoticeProvider);
+        if (pending != null) {
+          container.read(pendingDiscussNoticeProvider.notifier).state = null;
+          setState(() => _attachedNotice = pending);
+        }
+      } catch (_) {}
+    });
   }
 
   @override
@@ -147,6 +166,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
       _hasMore = true;
       _initStreams();
       _markReadOnOpen();
+      _consumePendingNotice();
     }
   }
 
@@ -396,6 +416,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
     List<MessageMention>? mentions,
     MessageReplyTo? replyTo,
     String? editMessageId,
+    String? noticeId,
   }) async {
     if (editMessageId != null) {
       await DBService.instance.editMessage(
@@ -417,6 +438,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
         content: text,
         mentions: mentions,
         replyTo: replyTo,
+        noticeId: noticeId,
       );
     } else if (widget.kind == UnifiedChatKind.department) {
       await DBService.instance.sendDepartmentMessage(
@@ -427,6 +449,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
         text: text,
         mentions: mentions,
         replyTo: replyTo,
+        noticeId: noticeId,
       );
     } else if (widget.kind == UnifiedChatKind.project) {
       await DBService.instance.sendProjectMessage(
@@ -437,6 +460,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
         text: text,
         mentions: mentions,
         replyTo: replyTo,
+        noticeId: noticeId,
       );
     } else if (widget.kind == UnifiedChatKind.allStaff ||
         widget.kind == UnifiedChatKind.general) {
@@ -448,6 +472,7 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
         text: text,
         mentions: mentions,
         replyTo: replyTo,
+        noticeId: noticeId,
       );
     }
 
@@ -786,7 +811,12 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                                         },
                                         onJumpToQuoted: _jumpToMessage,
                                         currentUid: widget.currentUid,
+                                        currentUserName: widget.currentUserName,
                                         firmId: _chatStoreFirmId,
+                                        noticeFirmId:
+                                            widget.firmId ?? widget.firm?.firmId,
+                                        firm: widget.firm,
+                                        userDepartmentId: widget.departmentId,
                                         conversationId: widget.conversationId,
                                         currentUserRole: widget.currentUserRole,
                                         participants: _participants,
@@ -856,6 +886,11 @@ class _UnifiedChatViewState extends State<UnifiedChatView>
                 onSendMessage: _handleSendMessage,
                 onSendImage: _handleSendImage,
                 currentUid: widget.currentUid,
+                firmId: widget.firmId ?? widget.firm?.firmId,
+                userDepartmentId: widget.departmentId,
+                attachedNotice: _attachedNotice,
+                onAttachedNoticeChanged: (n) =>
+                    setState(() => _attachedNotice = n),
                 canCreatePoll: _canCreatePoll(),
                 onCreatePoll: _handleCreatePoll,
               ),

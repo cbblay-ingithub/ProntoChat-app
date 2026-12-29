@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/chat_message.dart';
 import '../../models/chat_polish_models.dart';
+import '../../models/firm.dart';
 import '../../services/db_service.dart';
+import '../../services/notices_service.dart';
 import '../../theme/pc_tokens.dart';
 import '../common/pc_avatar.dart';
 import 'image_bubble.dart';
+import 'notice_reference_card.dart';
 import 'poll_bubble_widget.dart';
 
 class MessageBubbleWidget extends StatelessWidget {
@@ -30,11 +33,16 @@ class MessageBubbleWidget extends StatelessWidget {
   final ValueChanged<ChatMessage>? onRetry;
   final ValueChanged<String> onJumpToQuoted;
   final String currentUid;
+  final String currentUserName;
   final String? firmId;
+  final String? noticeFirmId;
+  final Firm? firm;
+  final String? userDepartmentId;
   final String? conversationId;
   final String currentUserRole;
   final List<Map<String, String>> participants;
   final bool isHighlighted;
+  final Stream<NoticeReferenceResult>? noticeReferenceStream;
 
   const MessageBubbleWidget({
     super.key,
@@ -57,11 +65,16 @@ class MessageBubbleWidget extends StatelessWidget {
     this.onRetry,
     required this.onJumpToQuoted,
     this.currentUid = '',
+    this.currentUserName = '',
     this.firmId,
+    this.noticeFirmId,
+    this.firm,
+    this.userDepartmentId,
     this.conversationId,
     this.currentUserRole = 'employee',
     this.participants = const [],
     this.isHighlighted = false,
+    this.noticeReferenceStream,
   });
 
   String _formatTime(DateTime dt) {
@@ -860,6 +873,22 @@ class MessageBubbleWidget extends StatelessWidget {
                       ),
                     ),
                   _buildQuotedReply(tokens, fgText),
+                  if (!message.deleted &&
+                      message.noticeId != null &&
+                      message.noticeId!.isNotEmpty)
+                    NoticeReferenceCard(
+                      firmId: noticeFirmId ?? firmId ?? firm?.firmId ?? '',
+                      noticeId: message.noticeId!,
+                      currentUid: currentUid,
+                      currentUserName: currentUserName,
+                      currentUserRole: currentUserRole,
+                      userDepartmentId: userDepartmentId,
+                      firm: firm,
+                      primaryColor: effectiveOutgoing,
+                      isMine: isMine,
+                      bubbleFgText: fgText,
+                      referenceStream: noticeReferenceStream,
+                    ),
                   if (message.type == 'poll' && message.poll != null)
                     PollBubbleWidget(
                       message: message,
@@ -880,7 +909,9 @@ class MessageBubbleWidget extends StatelessWidget {
                           ? _buildTextSpans(context, tokens, fgText)
                           : null,
                     )
-                  else
+                  else if (message.text.isNotEmpty ||
+                      message.deleted ||
+                      message.noticeId == null)
                     _buildTextSpans(context, tokens, fgText),
                   const SizedBox(height: 4),
                   Row(
