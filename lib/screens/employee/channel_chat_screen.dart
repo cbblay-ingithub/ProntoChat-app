@@ -5,6 +5,7 @@ import '../../models/user.dart';
 import '../../services/db_service.dart';
 import '../../services/snackbar_service.dart';
 import '../../theme/pc_tokens.dart';
+import '../../widgets/chat/project_report_sheet.dart';
 import '../../widgets/chat/unified_chat_view.dart';
 
 enum ChannelType { allStaff, department, project }
@@ -359,6 +360,22 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
               isEmbedded: widget.isEmbedded,
               onBack: widget.onBack,
               extraActions: [
+                if (widget.channelType == ChannelType.project &&
+                    widget.projectOwnerUid == widget.uid)
+                  IconButton(
+                    icon: Icon(
+                      Icons.summarize_outlined,
+                      color: tokens.textSecondary,
+                      size: 21,
+                    ),
+                    tooltip: 'Generate Project Report',
+                    onPressed: () => showProjectReportSheet(
+                      context: context,
+                      firmId: widget.firmId,
+                      conversationId: widget.conversationId,
+                      projectName: widget.title,
+                    ),
+                  ),
                 if (widget.channelType == ChannelType.project)
                   IconButton(
                     icon: Icon(

@@ -263,4 +263,36 @@ class ApiService {
       return {'success': false, 'error': e.toString()};
     }
   }
+
+  /// Generate a Project Group report (minutes or progress) via Vercel + Gemini
+  Future<Map<String, dynamic>> generateProjectReport({
+    required String firmId,
+    required String conversationId,
+    required String mode, // 'minutes' | 'progress'
+    required DateTime dateFrom,
+    required DateTime dateTo,
+    String? projectName,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/generate-project-report');
+      final response = await http
+          .post(
+            uri,
+            headers: await _jsonHeaders(includeAuth: true),
+            body: jsonEncode({
+              'firmId': firmId,
+              'conversationId': conversationId,
+              'mode': mode,
+              'dateFrom': dateFrom.toUtc().toIso8601String(),
+              'dateTo': dateTo.toUtc().toIso8601String(),
+              'projectName': ?projectName,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+      return _decodeResponse(response);
+    } catch (e) {
+      debugPrint('[ApiService] Generate project report exception: $e');
+      return {'success': false, 'error': e.toString()};
+    }
+  }
 }
