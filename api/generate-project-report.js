@@ -81,15 +81,31 @@ function buildTranscript(docs) {
   };
 }
 
-function buildPrompt({ mode, projectName, dateFromLabel, dateToLabel, transcript }) {
+function buildPrompt({
+  mode,
+  projectName,
+  dateFromLabel,
+  dateToLabel,
+  transcript,
+  previousReportContext,
+}) {
   const sharedRules = `
 STRICT GROUNDING RULES:
-- Base every statement ONLY on the provided chat transcript.
-- NEVER invent deadlines, decisions, blockers, metrics, or attributions that are not explicitly in the messages.
+- Base every statement ONLY on the provided chat transcript${previousReportContext ? ' and the prior report context' : ''}.
+- NEVER invent deadlines, decisions, blockers, metrics, or attributions that are not explicitly in the messages${previousReportContext ? ' or prior report' : ''}.
 - If a section has no supporting discussion in the transcript, write "Not discussed in this period."
 - Be careful not to misattribute an opinion or commitment to the wrong person.
-- Use clean, professional Markdown formatting (headings, bullet points, bold labels) suitable for editing or sharing with leadership.
+- For key decisions, blockers, and action-item commitments, include brief inline citations with the sender and date from the transcript (e.g., *(Alice, 2027-01-01)*).
+- Use clean, professional Markdown formatting (headings, bullet points, bold labels) suitable for editing or sharing with leadership.${
+    previousReportContext
+      ? '\n- When referencing carried-over blockers or state from the prior report, explicitly note whether they were resolved, updated, or remain ongoing in this period.'
+      : ''
+  }
 `.trim();
+
+  const priorSection = previousReportContext
+    ? `\n\nPrior Saved Report (${previousReportContext.periodLabel}) for continuity:\n---\n${previousReportContext.content}\n---`
+    : '';
 
   if (mode === 'minutes') {
     return {
@@ -97,7 +113,7 @@ STRICT GROUNDING RULES:
       userPrompt: `Draft Meeting & Discussion Minutes for the project group below.
 
 Project: ${projectName}
-Period: ${dateFromLabel} to ${dateToLabel}
+Period: ${dateFromLabel} to ${dateToLabel}${priorSection}
 
 Use these exact sections:
 # Meeting & Discussion Minutes — ${projectName}
@@ -119,7 +135,7 @@ ${transcript}`,
     userPrompt: `Draft an official Progress & Current-State Report for the project group below.
 
 Project: ${projectName}
-Reporting Period: ${dateFromLabel} to ${dateToLabel}
+Reporting Period: ${dateFromLabel} to ${dateToLabel}${priorSection}
 
 Use these exact sections:
 # Project Progress Report — ${projectName}
@@ -235,6 +251,7 @@ module.exports = async (req, res) => {
       dateFrom,
       dateTo,
       projectName: requestedProjectName,
+      includePreviousReport = true,
     } = req.body || {};
 
     if (!firmId || !conversationId || !dateFrom || !dateTo) {
@@ -314,6 +331,35 @@ module.exports = async (req, res) => {
     const dateFromLabel = fromDate.toISOString().slice(0, 10);
     const dateToLabel = toDate.toISOString().slice(0, 10);
 
+    let previousReportContext = null;
+    if (includePreviousReport !== false) {
+      const prevSnap = await db
+        .collection('Firms')
+        .doc(String(firmId))
+        .collection('projects')
+        .doc(String(conversationId))
+        .collection('reports')
+        .orderBy('createdAt', 'desc')
+        .limit(1)
+        .get();
+
+      if (!prevSnap.empty) {
+        const prev = prevSnap.docs[0].data() || {};
+        const prevContent = String(prev.content || '').trim();
+        if (prevContent) {
+          const prevFrom = formatTimestamp(prev.dateFrom).slice(0, 10) || 'prior';
+          const prevTo = formatTimestamp(prev.dateTo).slice(0, 10) || 'period';
+          previousReportContext = {
+            periodLabel: `${prevFrom} to ${prevTo}`,
+            content:
+              prevContent.length > 3500
+                ? `${prevContent.slice(0, 3500)}\n...[truncated]`
+                : prevContent,
+          };
+        }
+      }
+    }
+
     if (messageCount === 0) {
       return res.status(200).json({
         success: true,
@@ -331,6 +377,7 @@ module.exports = async (req, res) => {
         pollCount: 0,
         lowActivity: true,
         truncated: false,
+        usedPreviousReport: false,
       });
     }
 
@@ -341,6 +388,7 @@ module.exports = async (req, res) => {
       dateFromLabel,
       dateToLabel,
       transcript,
+      previousReportContext,
     });
 
     const report = await callGemini({
@@ -362,6 +410,7 @@ module.exports = async (req, res) => {
       pollCount,
       lowActivity: messageCount < LOW_ACTIVITY_THRESHOLD,
       truncated,
+      usedPreviousReport: Boolean(previousReportContext),
     });
   } catch (error) {
     const statusCode = error.statusCode || 500;

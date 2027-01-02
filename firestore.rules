@@ -562,6 +562,16 @@ service cloud.firestore {
         );
 
         allow delete: if false;
+
+        match /reports/{reportId} {
+          allow read: if isFirmAdmin(firmId) || (
+            isActiveMember(firmId) &&
+            get(/databases/$(database)/documents/Firms/$(firmId)/projects/$(projectId)).data.ownerUid == request.auth.uid
+          );
+
+          allow create, update, delete: if isActiveMember(firmId) &&
+            get(/databases/$(database)/documents/Firms/$(firmId)/projects/$(projectId)).data.ownerUid == request.auth.uid;
+        }
       }
 
       // ── PreApprovedStaff Subcollection ──────────

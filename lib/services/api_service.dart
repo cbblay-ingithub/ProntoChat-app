@@ -272,6 +272,7 @@ class ApiService {
     required DateTime dateFrom,
     required DateTime dateTo,
     String? projectName,
+    bool includePreviousReport = true,
   }) async {
     try {
       final uri = Uri.parse('$baseUrl/generate-project-report');
@@ -286,6 +287,7 @@ class ApiService {
               'dateFrom': dateFrom.toUtc().toIso8601String(),
               'dateTo': dateTo.toUtc().toIso8601String(),
               'projectName': ?projectName,
+              'includePreviousReport': includePreviousReport,
             }),
           )
           .timeout(const Duration(seconds: 30));

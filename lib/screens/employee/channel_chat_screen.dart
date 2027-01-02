@@ -374,6 +374,9 @@ class _ChannelChatScreenState extends State<ChannelChatScreen> {
                       firmId: widget.firmId,
                       conversationId: widget.conversationId,
                       projectName: widget.title,
+                      firmName: firm?.name ?? 'ProntoChat Workspace',
+                      primaryColorHex: firm?.primaryColor ?? '#3B82F6',
+                      authorName: widget.userName,
                     ),
                   ),
                 if (widget.channelType == ChannelType.project)

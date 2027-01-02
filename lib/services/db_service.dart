@@ -8,6 +8,7 @@ import 'package:pronto_chat/models/membership.dart';
 import 'package:pronto_chat/models/user.dart';
 import 'package:pronto_chat/models/department.dart';
 import 'package:pronto_chat/models/project_group.dart';
+import 'package:pronto_chat/models/project_report.dart';
 import 'package:pronto_chat/models/chat_message.dart';
 import 'package:pronto_chat/models/chat_polish_models.dart';
 import 'package:pronto_chat/models/poll_model.dart';
@@ -3762,5 +3763,92 @@ class DBService {
 
     awaiting.sort((a, b) => b.timestamp.compareTo(a.timestamp));
     return awaiting.take(limit).toList();
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // PROJECT GROUP REPORTS
+  // ══════════════════════════════════════════════════════════════════════════
+
+  CollectionReference<Map<String, dynamic>> _projectReportsRef(
+    String firmId,
+    String projectId,
+  ) =>
+      _db
+          .collection(_firmsCollection)
+          .doc(firmId)
+          .collection('projects')
+          .doc(projectId)
+          .collection('reports');
+
+  /// Stream saved reports for a project group, newest first.
+  Stream<List<ProjectReport>> streamProjectReports({
+    required String firmId,
+    required String projectId,
+  }) {
+    return _projectReportsRef(firmId, projectId)
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map(
+          (snap) => snap.docs
+              .map(
+                (doc) => ProjectReport.fromFirestore(
+                  doc,
+                  firmId: firmId,
+                  projectId: projectId,
+                ),
+              )
+              .toList(),
+        );
+  }
+
+  /// Save a newly generated/edited project report to Firestore.
+  Future<String> saveProjectReport({
+    required String firmId,
+    required String projectId,
+    required String mode,
+    required String content,
+    required DateTime dateFrom,
+    required DateTime dateTo,
+    required int messageCount,
+    required int participantCount,
+    required int pollCount,
+    required String createdBy,
+  }) async {
+    final docRef = _projectReportsRef(firmId, projectId).doc();
+    await docRef.set({
+      'mode': mode == 'minutes' ? 'minutes' : 'progress',
+      'content': content,
+      'dateFrom': Timestamp.fromDate(dateFrom),
+      'dateTo': Timestamp.fromDate(dateTo),
+      'messageCount': messageCount,
+      'participantCount': participantCount,
+      'pollCount': pollCount,
+      'createdBy': createdBy,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    return docRef.id;
+  }
+
+  /// Update an existing saved project report's content.
+  Future<void> updateProjectReport({
+    required String firmId,
+    required String projectId,
+    required String reportId,
+    required String content,
+  }) async {
+    await _projectReportsRef(firmId, projectId).doc(reportId).update({
+      'content': content,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Delete a saved project report.
+  Future<void> deleteProjectReport({
+    required String firmId,
+    required String projectId,
+    required String reportId,
+  }) async {
+    await _projectReportsRef(firmId, projectId).doc(reportId).delete();
   }
 }

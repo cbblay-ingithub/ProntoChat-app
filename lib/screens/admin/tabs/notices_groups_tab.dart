@@ -18,6 +18,7 @@ import '../../../services/db_service.dart';
 import '../../../services/notices_service.dart';
 import '../../../services/snackbar_service.dart';
 import '../../../theme/pc_tokens.dart';
+import '../../../widgets/chat/project_report_sheet.dart';
 
 class NoticesGroupsTab extends ConsumerStatefulWidget {
   final int initialSubTabIndex;
@@ -1333,8 +1334,31 @@ class _NoticesGroupsTabState extends ConsumerState<NoticesGroupsTab>
                           ),
                         ],
                       ),
-                      trailing: p.isActive
-                          ? OutlinedButton.icon(
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => showAdminProjectReportsDialog(
+                              context: context,
+                              firmId: firm.firmId,
+                              projectId: p.projectId,
+                              projectName: p.name,
+                              firmName: firm.name,
+                              primaryColorHex: firm.primaryColor,
+                            ),
+                            icon: const Icon(
+                              Icons.summarize_outlined,
+                              size: 14,
+                            ),
+                            label: const Text('Reports'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: tokens.projectAccent,
+                              side: BorderSide(color: tokens.projectAccent),
+                            ),
+                          ),
+                          if (p.isActive) ...[
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
                               onPressed: () async {
                                 final confirm = await showDialog<bool>(
                                   context: context,
@@ -1414,8 +1438,10 @@ class _NoticesGroupsTabState extends ConsumerState<NoticesGroupsTab>
                                 foregroundColor: tokens.textSecondary,
                                 side: BorderSide(color: tokens.borderStrong),
                               ),
-                            )
-                          : null,
+                            ),
+                          ],
+                        ],
+                      ),
                     );
                   },
                 ),
